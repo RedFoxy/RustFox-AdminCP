@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>{{ _("Active client sign-ins") }}</h1>
+<p class="muted">{{ _("Each row is a RustDesk client where a user has signed in. Revoking it cuts that client off from the address book and groups. Remote connections still work, since those go through the ID/relay server.") }}</p>
+<table><tr><th>{{ _("User") }}</th><th>{{ _("Device") }}</th><th>{{ _("Name") }}</th><th>{{ _("IP") }}</th><th>{{ _("Created") }}</th><th>{{ _("Last used") }}</th><th>{{ _("Expires") }}</th><th></th></tr>
+{% for t in rows %}<tr><td>{{ t.user.username }}</td><td>{{ t.rd_id }}</td><td>{{ t.device_name }}</td><td>{{ t.ip }}</td><td>{{ t.created_at|dt }}</td><td>{{ t.last_used_at|dt }}</td><td>{{ t.expires_at|dt }}</td>
+<td><form method="post" action="/admin/tokens/{{ t.id }}/revoke"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="small">{{ _("Revoke") }}</button></form></td></tr>
+{% else %}<tr><td colspan="8" class="muted">{{ _("No active sign-ins.") }}</td></tr>{% endfor %}</table>
+{% endblock %}

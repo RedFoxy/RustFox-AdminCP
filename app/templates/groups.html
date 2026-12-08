@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>{{ _("Groups") }}</h1>
+<p class="muted">{{ _("Users in the same group can see each other's devices in the client, under the \"Group\" tab. Administrators see everything.") }}</p>
+<table><tr><th>{{ _("Name") }}</th><th>{{ _("Note") }}</th><th>{{ _("Users") }}</th><th></th></tr>
+{% for g, n in rows %}
+<tr><td colspan="2">
+  <form method="post" action="/admin/groups/{{ g.id }}" class="row">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input name="name" value="{{ g.name }}" maxlength="64" required> <input name="note" value="{{ g.note }}" maxlength="255">
+    <button class="small">{{ _("Save") }}</button>
+  </form></td>
+  <td>{{ n }}</td>
+  <td><form method="post" action="/admin/groups/{{ g.id }}/delete"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="small danger">{{ _("Delete") }}</button></form></td></tr>
+{% endfor %}
+</table>
+<form method="post" action="/admin/groups/new" class="card row">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <input name="name" placeholder="{{ _("New group name") }}" maxlength="64" required> <input name="note" placeholder="{{ _("Note") }}" maxlength="255">
+  <button class="primary">{{ _("Create group") }}</button>
+</form>
+{% endblock %}

@@ -1,0 +1,93 @@
+import os
+import tempfile
+
+import pyotp
+import pytest
+
+_tmp = tempfile.mkdtemp()
+os.environ.update({
+    "DATABASE_URL": f"sqlite:///{_tmp}/test.db",
+    "COOKIE_SECURE": "false",
+    "PUBLIC_URL": "https://testserver",
+    "ID_SERVER": "rustdesk.example.com",
+    "KEY_FILE": os.path.join(_tmp, "id_ed25519.pub"),
+})
+with open(os.environ["KEY_FILE"], "w") as f:
+    f.write("TESTKEYabc123=\n")
+
+from fastapi.testclient import TestClient  # noqa: E402
+
+from app import turnstile  # noqa: E402
+from app.db import Base, SessionLocal, get_engine  # noqa: E402
+from app.main import app  # noqa: E402
+from app.models import User  # noqa: E402
+from app.security import hash_password  # noqa: E402
+
+ADMIN_PW = "correct horse battery staple"
+USER_PW = "another long password 42"
+
+
+@pytest.fixture(autouse=True)
+def fresh_db(monkeypatch):
+    eng = get_engine()
+    Base.metadata.drop_all(eng)
+    Base.metadata.create_all(eng)
+
+    from app import bootstrap, config, settings_store
+    config.apply_overrides({})
+    monkeypatch.setattr(bootstrap, "ensure_first_admin", lambda db: None)  # tests create their own users
+    settings_store._loaded_at = 0.0
+
+    async def fake_verify(token, ip, action="admin_login", secret=None):
+        return token == "ok"
+    monkeypatch.setattr(turnstile, "verify", fake_verify)
+    yield
+
+
+@pytest.fixture
+def db():
+    s = SessionLocal()
+    yield s
+    s.close()
+
+
+@pytest.fixture
+def client():
+    with TestClient(app, headers={"Origin": "http://testserver"}) as c:
+        yield c
+
+
+def make_user(db, username="admin", pw=ADMIN_PW, admin=True, totp=True, group_id=None, verified=True):
+    from app.db import utcnow
+    u = User(username=username, password_hash=hash_password(pw), is_admin=admin, group_id=group_id,
+             email=f"{username}@example.com", email_verified_at=utcnow() if verified else None)
+    if totp:
+        u.totp_secret = pyotp.random_base32()
+        u.totp_enabled = True
+    db.add(u)
+    db.commit()
+    return u
+
+
+def get_pre(client):
+    r = client.get("/admin/login")
+    import re
+    return re.search(r'name="pre" value="([^"]+)"', r.text).group(1)
+
+
+def get_csrf(html):
+    import re
+    return re.search(r'name="csrf" value="([^"]+)"', html).group(1)
+
+
+def admin_login(client, db, username="admin"):
+    u = db.query(User).filter_by(username=username).one()
+    pre = get_pre(client)
+    r = client.post("/admin/login", data={"username": username, "password": ADMIN_PW, "pre": pre,
+                                          "cf-turnstile-response": "ok"}, follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/admin/2fa"
+    page = client.get("/admin/2fa")
+    code = pyotp.TOTP(u.totp_secret).now()
+    r = client.post("/admin/2fa", data={"code": code, "csrf": get_csrf(page.text)}, follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/admin/"
+    return client

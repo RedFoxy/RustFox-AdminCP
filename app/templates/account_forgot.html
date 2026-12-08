@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Forgot password") }} · RustFox AdminCP{% endblock %}
+{% block head %}{% if mail_ok and not sent %}<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>{% endif %}{% endblock %}
+{% block mainclass %}narrow{% endblock %}
+{% block content %}
+<h1>{{ _("Forgot password") }}</h1>
+{% if not mail_ok %}
+<p class="banner err">{{ _("Email recovery isn't turned on for this server. Ask your administrator to reset your password.") }}</p>
+{% elif sent %}
+<div class="banner ok">{{ _("If that address belongs to an account with a verified email, you'll soon get a message with a link to choose a new password (it works for 30 minutes). Check your spam folder too.") }}</div>
+<p><a href="/admin/login">{{ _("Back to sign in") }}</a></p>
+{% else %}
+<form method="post" class="card">
+  <input type="hidden" name="pre" value="{{ pre }}">
+  <label>{{ _("Your account's email address") }} <input name="email" type="email" autocomplete="email" required maxlength="254" autofocus></label>
+  <div class="cf-turnstile" data-sitekey="{{ site_key }}" data-action="{{ action }}" data-theme="auto"></div>
+  <button class="primary">{{ _("Send the link") }}</button>
+</form>
+<p><a href="/admin/login">{{ _("Back to sign in") }}</a></p>
+{% endif %}
+{% endblock %}

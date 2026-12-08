@@ -1,0 +1,142 @@
+diff --git a/src/lib.rs b/src/lib.rs
+index 8da29a2..6cac1d4 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -1,4 +1,5 @@
+ mod rendezvous_server;
++mod secure_tcp; // RustFox patch
+ pub use rendezvous_server::*;
+ pub mod common;
+ mod database;
+diff --git a/src/rendezvous_server.rs b/src/rendezvous_server.rs
+index dff45eb..57e548e 100644
+--- a/src/rendezvous_server.rs
++++ b/src/rendezvous_server.rs
+@@ -51,7 +51,8 @@ const REG_TIMEOUT: i64 = 30_000;
+ type TcpStreamSink = SplitSink<Framed<TcpStream, BytesCodec>, Bytes>;
+ type WsSink = SplitSink<tokio_tungstenite::WebSocketStream<TcpStream>, tungstenite::Message>;
+ enum Sink {
+-    TcpStream(TcpStreamSink),
++    // RustFox: the Encrypt is set once the client completed the key exchange (secure_tcp.rs)
++    TcpStream(TcpStreamSink, Option<hbb_common::tcp::Encrypt>),
+     Ws(WsSink),
+ }
+ type Sender = mpsc::UnboundedSender<Data>;
+@@ -823,7 +824,11 @@ impl RendezvousServer {
+         if let Some(sink) = sink.as_mut() {
+             if let Ok(bytes) = msg.write_to_bytes() {
+                 match sink {
+-                    Sink::TcpStream(s) => {
++                    Sink::TcpStream(s, enc) => {
++                        let bytes = match enc {
++                            Some(enc) => enc.enc(&bytes),
++                            None => bytes,
++                        };
+                         allow_err!(s.send(Bytes::from(bytes)).await);
+                     }
+                     Sink::Ws(ws) => {
+@@ -1177,9 +1182,41 @@ impl RendezvousServer {
+                 }
+             }
+         } else {
+-            let (a, mut b) = Framed::new(stream, BytesCodec::new()).split();
+-            sink = Some(Sink::TcpStream(a));
+-            while let Ok(Some(Ok(bytes))) = timeout(30_000, b.next()).await {
++            let (mut a, mut b) = Framed::new(stream, BytesCodec::new()).split();
++            // RustFox: offer the key exchange first, see secure_tcp.rs
++            let mut kx_sk = None;
++            if let Some(server_sk) = self.inner.sk.as_ref() {
++                let (offer, our_sk) = crate::secure_tcp::offer(server_sk);
++                if a.send(offer).await.is_ok() {
++                    kx_sk = Some(our_sk);
++                }
++            }
++            let mut dec: Option<hbb_common::tcp::Encrypt> = None;
++            sink = Some(Sink::TcpStream(a, None));
++            while let Ok(Some(Ok(mut bytes))) = timeout(30_000, b.next()).await {
++                if let Some(our_sk) = kx_sk.take() {
++                    match crate::secure_tcp::accept(&bytes, &our_sk) {
++                        Some(Ok(sym)) => {
++                            if let Some(Sink::TcpStream(_, enc)) = sink.as_mut() {
++                                *enc = Some(hbb_common::tcp::Encrypt::new(sym.clone()));
++                            }
++                            dec = Some(hbb_common::tcp::Encrypt::new(sym));
++                            log::debug!("Tcp connection from {:?} secured", addr);
++                            continue;
++                        }
++                        Some(Err(err)) => {
++                            log::warn!("Key exchange with {:?} failed: {}", addr, err);
++                            break;
++                        }
++                        None => {}
++                    }
++                }
++                if let Some(dec) = dec.as_mut() {
++                    if dec.dec(&mut bytes).is_err() {
++                        log::warn!("Undecryptable message from {:?}, closing", addr);
++                        break;
++                    }
++                }
+                 if !self.handle_tcp(&bytes, &mut sink, addr, key, ws).await {
+                     break;
+                 }
+diff --git a/src/secure_tcp.rs b/src/secure_tcp.rs
+new file mode 100644
+index 0000000..8633628
+--- /dev/null
++++ b/src/secure_tcp.rs
+@@ -0,0 +1,54 @@
++//! RustFox patch: TCP key exchange between hbbs and the RustDesk client.
++//!
++//! A client logged in to an API server (or holding a switch code) waits, right after opening
++//! its TCP connection to hbbs, for a `KeyExchange` signed with the server key. Upstream hbbs
++//! never sends one, so those clients give up with "Failed to secure tcp: deadline has elapsed".
++//!
++//! What happens here is protocol version 0, the original scheme that every client speaks:
++//! 1. as soon as a TCP client connects, hbbs sends `KeyExchange { keys: [sign(our_box_pk)] }`;
++//! 2. a client that wants an encrypted channel answers with
++//!    `KeyExchange { keys: [their_box_pk, box(symmetric_key)] }` and from then on both sides
++//!    use secretbox with a counter nonce per direction;
++//! 3. a client that does not want it skips our message (`get_next_nonkeyexchange_msg`) and
++//!    sends its request in the clear, which is handled as before.
++//!
++//! Everything lives in this file so the patch to upstream code stays a few lines long.
++
++use hbb_common::{
++    bytes::Bytes,
++    protobuf::Message as _,
++    rendezvous_proto::{rendezvous_message, KeyExchange, RendezvousMessage},
++    tcp::Encrypt,
++    ResultType,
++};
++use sodiumoxide::crypto::{box_, secretbox, sign};
++
++/// The message hbbs sends first on every TCP connection, plus the ephemeral secret key needed
++/// to read the client's answer.
++pub fn offer(server_sk: &sign::SecretKey) -> (Bytes, box_::SecretKey) {
++    let (our_pk, our_sk) = box_::gen_keypair();
++    let mut msg = RendezvousMessage::new();
++    msg.set_key_exchange(KeyExchange {
++        keys: vec![sign::sign(&our_pk.0, server_sk).into()],
++        ..Default::default()
++    });
++    (msg.write_to_bytes().unwrap_or_default().into(), our_sk)
++}
++
++/// Looks at the first message the client sent after our offer.
++/// - `None`: it is something else, so the client chose to stay in the clear.
++/// - `Some(Ok(key))`: the client's half of the exchange; `key` encrypts the rest.
++/// - `Some(Err(_))`: a malformed exchange, the connection should be dropped.
++pub fn accept(bytes: &[u8], our_sk: &box_::SecretKey) -> Option<ResultType<secretbox::Key>> {
++    let msg = RendezvousMessage::parse_from_bytes(bytes).ok()?;
++    let Some(rendezvous_message::Union::KeyExchange(ex)) = msg.union else {
++        return None;
++    };
++    if ex.keys.len() != 2 {
++        return Some(Err(hbb_common::anyhow::anyhow!(
++            "key exchange with {} keys instead of 2",
++            ex.keys.len()
++        )));
++    }
++    Some(Encrypt::decode(&ex.keys[1], &ex.keys[0], our_sk))
++}

@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Confirm email") }} · RustFox AdminCP{% endblock %}
+{% block mainclass %}narrow{% endblock %}
+{% block content %}
+<h1>{{ _("Confirm your email address") }}</h1>
+{% if done %}
+<div class="banner ok">{{ _("Address confirmed. The account {username} is now active. You can sign in from the RustDesk client or the panel.", username=username) }}</div>
+<p><a href="/admin/login">{{ _("Go to sign in") }}</a></p>
+{% else %}
+<p id="no-token" class="banner err" hidden>{{ _("The link is incomplete. Open it straight from the email (don't copy just part of it).") }}</p>
+<form method="post" id="token-form" class="card">
+  <input type="hidden" name="pre" value="{{ pre }}">
+  <input type="hidden" name="token" id="token" value="">
+  <p>{{ _("Press the button to confirm this address is yours.") }}</p>
+  <button class="primary">{{ _("Confirm") }}</button>
+</form>
+<script src="/static/link-token.js" defer></script>
+{% endif %}
+{% endblock %}

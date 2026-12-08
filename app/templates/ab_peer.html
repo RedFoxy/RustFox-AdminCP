@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block head %}<link rel="stylesheet" href="/admin/ab/{{ b.id }}/tags.css?v={{ b.updated_at.timestamp()|int }}">{% endblock %}
+{% block content %}
+<p><a href="/admin/ab/{{ b.id }}#contatti">← {{ _("Address book of {name}", name=label) if b.personal else b.name }}</a></p>
+<h1>{{ p.alias or p.rd_id }} <span class="muted">{{ p.rd_id }}</span></h1>
+<form method="post" class="card">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <div class="grid2"><div>
+  <label>{{ _("Alias") }} <input name="alias" value="{{ p.alias }}" maxlength="128"></label>
+  <label>{{ _("Note") }} <input name="note" value="{{ p.note }}" maxlength="1000"></label>
+  <label>{{ _("Computer name") }} <input name="hostname" value="{{ p.hostname }}" maxlength="255"></label>
+  <label>{{ _("System user") }} <input name="username" value="{{ p.username }}" maxlength="255"></label>
+  <label>{{ _("Operating system") }} <select name="platform">{% for o in ["", "Windows", "Mac OS", "Linux", "Android"] %}<option value="{{ o }}" {% if p.platform == o %}selected{% endif %}>{{ o or "—" }}</option>{% endfor %}
+    {% if p.platform not in ["", "Windows", "Mac OS", "Linux", "Android"] %}<option selected>{{ p.platform }}</option>{% endif %}</select></label>
+  </div><div>
+  {% if tags %}<fieldset class="tags"><legend>{{ _("Tags") }}</legend>{% for t in tags %}<label class="check"><input type="checkbox" name="tags" value="{{ t.name }}" {% if t.name in current %}checked{% endif %}> <span class="pill tag tag-{{ t.id }}">{{ t.name }}</span></label>{% endfor %}</fieldset>
+  {% else %}<p class="muted">{{ _("This address book has no tags yet.") }}</p>{% endif %}
+  {% if b.personal %}
+  <p>{{ _("Saved password: {value}", value=_("yes") if p.hash else _("no")) }}</p>
+  {% else %}
+  <p>{{ _("Shared password: {value}", value=_("set") if p.password else _("none")) }}</p>
+  <label>{{ _("New password (leave empty to keep the current one)") }} <input name="password" type="password" autocomplete="new-password" maxlength="128"></label>
+  {% endif %}
+  {% if p.hash or p.password %}<label class="check"><input type="checkbox" name="clear_password" value="1"> {{ _("Remove the saved password") }}</label>{% endif %}
+  <label class="check"><input type="checkbox" name="force_relay" value="1" {% if p.force_relay %}checked{% endif %}> {{ _("Always connect through the relay") }}</label>
+  <label>{{ _("RDP port") }} <input name="rdp_port" value="{{ p.rdp_port }}" maxlength="5" inputmode="numeric"></label>
+  <label>{{ _("RDP user") }} <input name="rdp_username" value="{{ p.rdp_username }}" maxlength="128"></label>
+  </div></div>
+  <button class="primary">{{ _("Save") }}</button>
+</form>
+<p class="muted">{{ _("Added {created}, last changed {updated}.", created=p.created_at|dt, updated=p.updated_at|dt) }}</p>
+{% endblock %}

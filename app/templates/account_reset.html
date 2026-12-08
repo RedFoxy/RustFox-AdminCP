@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}{{ _("New password") }} · RustFox AdminCP{% endblock %}
+{% block head %}{% if not done and not invalid %}<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>{% endif %}{% endblock %}
+{% block mainclass %}narrow{% endblock %}
+{% block content %}
+<h1>{{ _("Choose a new password") }}</h1>
+{% if done %}
+<div class="banner ok">{{ _("Password changed. For safety, your RustDesk client sign-ins were signed out, so sign in again with the new password.") }}
+{{ _("The panel will also ask for your two-step verification code.") }}</div>
+<p><a href="/admin/login">{{ _("Go to sign in") }}</a></p>
+{% elif invalid %}
+<p><a href="{{ paths.forgot }}">{{ _("Ask for a new link") }}</a></p>
+{% else %}
+<p id="no-token" class="banner err" hidden>{{ _("The link is incomplete. Open it straight from the email.") }} <a href="{{ paths.forgot }}">{{ _("Or ask for a new one") }}</a>.</p>
+<form method="post" id="token-form" class="card">
+  <input type="hidden" name="pre" value="{{ pre }}">
+  <input type="hidden" name="token" id="token" value="{{ token or '' }}">
+  <label>{{ _("New password (at least 12 characters)") }} <input name="password" type="password" autocomplete="new-password" required minlength="12" maxlength="256"></label>
+  <label>{{ _("Repeat the new password") }} <input name="password2" type="password" autocomplete="new-password" required minlength="12" maxlength="256"></label>
+  <div class="cf-turnstile" data-sitekey="{{ site_key }}" data-action="{{ action }}" data-theme="auto"></div>
+  <button class="primary">{{ _("Save the new password") }}</button>
+</form>
+<script src="/static/link-token.js" defer></script>
+{% endif %}
+{% endblock %}

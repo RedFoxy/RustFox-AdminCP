@@ -1,0 +1,25 @@
+name: rustfox-admincp
+services:
+  api:
+    build:
+      context: .
+      target: runtime
+    image: rustfox-admincp:local
+    container_name: rustfox-admincp
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "127.0.0.1:${LISTEN_PORT:-21114}:8000"   # local only: published through nginx
+    volumes:
+      - ./data:/data
+      - ${RUSTDESK_KEY_FILE:-/opt/rustdesk/data/id_ed25519.pub}:/run/rustdesk/id_ed25519.pub:ro
+    extra_hosts:
+      - "host.docker.internal:host-gateway"   # lets the panel reach a mail server running on this machine
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 256m
+    pids_limit: 100

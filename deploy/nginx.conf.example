@@ -1,0 +1,43 @@
+# Example nginx reverse proxy for RustFox AdminCP.
+# Replace rustdesk.example.com and the certificate paths; copy rustfox-admincp-proxy.conf
+# to /etc/nginx/snippets/ (if you change LISTEN_PORT in .env, update proxy_pass there too).
+limit_req_zone $binary_remote_addr zone=rfadmin_login:10m rate=10r/m;
+limit_req_zone $binary_remote_addr zone=rfadmin_api:10m   rate=20r/s;
+
+server {
+  listen 80;
+  listen [::]:80;
+  server_name rustdesk.example.com;
+  return 301 https://$host$request_uri;
+}
+
+server {
+  listen 443 ssl;
+  listen [::]:443 ssl;
+  http2 on;
+  server_name rustdesk.example.com;
+
+  ssl_certificate     /etc/letsencrypt/live/rustdesk.example.com/fullchain.pem;
+  ssl_certificate_key /etc/letsencrypt/live/rustdesk.example.com/privkey.pem;
+
+  client_max_body_size 2m;
+  server_tokens off;
+
+  # rate limits on sign-in, password reset and the public download
+  location = /download  { limit_req zone=rfadmin_login burst=5 nodelay; include snippets/rustfox-admincp-proxy.conf; }
+  location = /api/login { limit_req zone=rfadmin_login burst=5 nodelay; include snippets/rustfox-admincp-proxy.conf; }
+  location /account/    { limit_req zone=rfadmin_login burst=5 nodelay; include snippets/rustfox-admincp-proxy.conf; }
+
+  location /admin {
+    # To allow the panel only from fixed IPs:
+    # allow 203.0.113.10; deny all;
+    location = /admin/login { limit_req zone=rfadmin_login burst=5 nodelay; include snippets/rustfox-admincp-proxy.conf; }
+    location ^~ /admin/2fa  { limit_req zone=rfadmin_login burst=5 nodelay; include snippets/rustfox-admincp-proxy.conf; }
+    include snippets/rustfox-admincp-proxy.conf;
+  }
+
+  location / {
+    limit_req zone=rfadmin_api burst=40 nodelay;
+    include snippets/rustfox-admincp-proxy.conf;
+  }
+}

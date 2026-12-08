@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>{{ _("Install RustDesk on the computers you support") }}</h1>
+{% if not key_ok %}<div class="banner err">{{ _("Can't read the server public key ({path}). Check the volume in docker-compose.", path=settings().key_file) }}</div>{% endif %}
+<p>{{ _("This uses the official, signed RustDesk client, so Windows and macOS don't block it and updates come signed from GitHub. The settings for your server are applied after installation.") }}</p>
+<div class="grid2">
+<div class="card">
+  <h3>Windows</h3>
+  <p>{{ _("Page to send:") }} <code>{{ public_link }}</code>
+  {% if download_enabled %}<span class="pill on">{{ _("on") }}</span>{% else %}<span class="pill off">{{ _("off") }}</span>{% endif %}</p>
+  {% if download_enabled %}
+  <p>{{ _("Code to give them:") }} <b class="otp">{{ otp[0] }}</b> <span class="muted">{{ _("Changes in {min} min {sec} s (still valid for 10 minutes after that) and after every download.", min=otp[1] // 60, sec=otp[1] % 60) }} <a href="/admin/client">{{ _("Refresh") }}</a></span></p>
+  {% endif %}
+  <ol>
+    <li>{{ _("The person opens the page, enters the code and downloads {file}.", file=paths.zip) }} <a href="/admin/client/{{ paths.zip }}">{{ _("Or download it yourself and send it to them.") }}</a></li>
+    <li>{{ _("They extract the archive, double-click {file} and confirm the administrator prompt.", file="install-rustdesk.cmd") }}</li>
+    <li>{{ _("The script downloads the latest version from GitHub, checks its digital signature, installs it and sets it up. At the end it shows the computer's ID.") }}</li>
+  </ol>
+  <p class="muted">{{ _("If RustDesk is already installed, the script only applies the settings.") }}</p>
+  <form method="post" action="/admin/client/download" class="row">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    {% if download_enabled %}<button class="small danger">{{ _("Turn off public download") }}</button>
+    {% else %}<input type="hidden" name="enable" value="1"><button class="small primary">{{ _("Turn on public download") }}</button>{% endif %}
+  </form>
+</div>
+<div class="card">
+  <h3>macOS</h3>
+  <ol>
+    <li>{{ _("Download the Mac .dmg from") }} <a href="https://github.com/rustdesk/rustdesk/releases/latest" rel="noreferrer" target="_blank">github.com/rustdesk/rustdesk/releases</a> {{ _("(aarch64 for Apple Silicon Macs, x86_64 for Intel Macs) and drag RustDesk into Applications.") }}</li>
+    <li>{{ _("Open RustDesk and grant the permissions it asks for (Accessibility, Screen Recording).") }}</li>
+    <li>{{ _("Copy the string below to the clipboard.") }}</li>
+    <li>{{ _("In RustDesk: Settings → Network → Unlock →") }} <b>{{ _("Import server config") }}</b>.</li>
+  </ol>
+</div>
+</div>
+<h2>{{ _("Configuration string") }}</h2>
+<p class="muted">{{ _("It also works on Linux, Android and Windows (Settings → Network → Import), or from the command line:") }} <code>rustdesk --config &lt;{{ _("string") }}&gt;</code>.</p>
+<textarea class="copy" rows="3" readonly>{{ config_string }}</textarea>
+<h2>{{ _("Values to enter by hand") }}</h2>
+<table>
+<tr><th>{{ _("ID server") }}</th><td><code>{{ cfg.host }}</code></td></tr>
+<tr><th>{{ _("Relay server") }}</th><td><code>{{ cfg.relay }}</code></td></tr>
+<tr><th>{{ _("API server") }}</th><td><code>{{ cfg.api }}</code></td></tr>
+<tr><th>{{ _("Key") }}</th><td><code>{{ cfg.key }}</code></td></tr>
+</table>
+<p class="muted">{{ _("Once it's set up, you can sign in from the client (account menu) with a user created here. The address book and groups sync, and the device shows up in the list with its user.") }}</p>
+{% endblock %}

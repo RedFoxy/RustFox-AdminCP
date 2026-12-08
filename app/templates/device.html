@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block content %}
+<p><a href="/admin/devices">← {{ _("Devices") }}</a></p>
+<h1>{{ dev.alias or dev.hostname or dev.rd_id }} <span class="muted">{{ _("ID {id}", id=dev.rd_id) }}</span>
+{% if dev.last_seen and dev.last_seen >= cutoff %}<span class="pill on">{{ _("online") }}</span>{% else %}<span class="pill">{{ _("offline") }}</span>{% endif %}</h1>
+<div class="grid2">
+<div class="card">
+  <dl>
+    <dt>{{ _("Hostname") }}</dt><dd>{{ dev.hostname or "—" }}</dd>
+    <dt>{{ _("PC user") }}</dt><dd>{{ dev.os_username or "—" }}</dd>
+    <dt>{{ _("OS") }}</dt><dd>{{ dev.os or "—" }}</dd>
+    <dt>{{ _("CPU") }}</dt><dd>{{ dev.cpu or "—" }}</dd>
+    <dt>{{ _("Memory") }}</dt><dd>{{ dev.memory or "—" }}</dd>
+    <dt>{{ _("RustDesk version") }}</dt><dd>{{ dev.version or "—" }}</dd>
+    <dt>{{ _("UUID") }}</dt><dd><code>{{ dev.uuid or "—" }}</code></dd>
+    <dt>{{ _("Last IP") }}</dt><dd>{{ dev.last_ip or "—" }}</dd>
+    <dt>{{ _("First seen") }}</dt><dd>{{ dev.first_seen|dt }}</dd>
+    <dt>{{ _("Last seen") }}</dt><dd>{{ dev.last_seen|dt }}</dd>
+    <dt>{{ _("Active connections") }}</dt><dd>{{ dev.conns }}
+      {% if dev.conns and dev.last_seen and dev.last_seen >= cutoff %}
+      <form method="post" action="/admin/devices/{{ dev.id }}/disconnect" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="small danger">{{ _("Close connections") }}</button></form>
+      {% endif %}</dd>
+  </dl>
+</div>
+<form method="post" class="card">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label>{{ _("Name (alias)") }} <input name="alias" value="{{ dev.alias }}" maxlength="128"></label>
+  <label>{{ _("Note") }} <input name="note" value="{{ dev.note }}" maxlength="255"></label>
+  {% if is_admin %}<label>{{ _("Assigned user") }}
+    <select name="user_id"><option value="">—</option>
+    {% for u in users %}<option value="{{ u.id }}" {% if dev.user_id == u.id %}selected{% endif %}>{{ u.username }}</option>{% endfor %}
+    </select></label>
+  <label>{{ _("Group") }}
+    <select name="group_id"><option value="">{{ _("(same as the user's)") }}</option>
+    {% for g in groups %}<option value="{{ g.id }}" {% if dev.group_id == g.id %}selected{% endif %}>{{ g.name }}</option>{% endfor %}
+    </select></label>
+  {% else %}<p class="muted">{{ _("User: {user}. Group: {group}.", user=(dev.user.username if dev.user else "—"), group=(dev.group.name if dev.group else (dev.user.group.name if dev.user and dev.user.group else "—"))) }}</p>{% endif %}
+  <button class="primary">{{ _("Save") }}</button>
+</form>
+</div>
+<h2>{{ _("Recent connections") }}</h2>
+<table><tr><th>{{ _("Start") }}</th><th>{{ _("Status") }}</th><th>{{ _("From") }}</th><th>{{ _("Type") }}</th><th>{{ _("Sign-in") }}</th><th>{{ _("IP") }}</th><th>{{ _("End") }}</th><th>{{ _("Note") }}</th></tr>
+{% for c in conns %}<tr><td>{{ c.created_at|dt }}</td><td>{{ c.action }}</td><td>{{ c.peer_id }} {{ c.peer_name }}</td><td>{{ _(conn_types.get(c.conn_type, c.conn_type|string)) }}</td><td>{{ c.auth }}</td><td>{{ c.ip }}</td><td>{{ c.closed_at|dt }}</td><td>{{ c.note }}</td></tr>
+{% else %}<tr><td colspan="8" class="muted">{{ _("None yet.") }}</td></tr>{% endfor %}</table>
+<details><summary>{{ _("System info sent by the client") }}</summary><pre>{{ sysinfo }}</pre></details>
+{% if is_admin %}<form method="post" action="/admin/devices/{{ dev.id }}/delete" class="danger-zone">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <button class="danger">{{ _("Delete from panel") }}</button>
+  <span class="muted">{{ _("The device will come back the next time it checks in, if the client is still set up for this server.") }}</span>
+</form>{% endif %}
+{% endblock %}

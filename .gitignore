@@ -1,0 +1,10 @@
+# dati e segreti locali: non pubblicare
+.env
+data/
+*.db
+*.db-wal
+*.db-shm
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/

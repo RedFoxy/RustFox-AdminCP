@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>{{ _("Overview") }}</h1>
+<div class="stats">
+  <a class="stat" href="/admin/devices"><b>{{ stats.online }}</b><span>{{ _("online out of {total} devices", total=stats.devices) }}</span></a>
+  {% if is_admin %}<a class="stat" href="/admin/users"><b>{{ stats.users }}</b><span>{{ _("users") }}</span></a>{% endif %}
+  <a class="stat" href="{{ '/admin/tokens' if is_admin else '/admin/account' }}"><b>{{ stats.tokens }}</b><span>{{ _("active client sign-ins") if is_admin else _("your active client sign-ins") }}</span></a>
+  <a class="stat" href="/admin/audit/conn"><b>{{ stats.conns_24h }}</b><span>{{ _("connection events (24h)") }}</span></a>
+  <a class="stat {% if stats.fails_24h %}alert{% endif %}" href="/admin/log"><b>{{ stats.fails_24h }}</b><span>{{ _("failed sign-ins (24h)") if is_admin else _("your failed sign-ins (24h)") }}</span></a>
+</div>
+<h2>{{ _("Recent connections") }}</h2>
+<table>
+<tr><th>{{ _("Date") }}</th><th>{{ _("Device") }}</th><th>{{ _("Event") }}</th><th>{{ _("From") }}</th><th>{{ _("IP") }}</th></tr>
+{% for c in recent %}
+<tr><td>{{ c.created_at|dt }}</td><td>{{ c.rd_id }}</td><td>{{ c.action }}</td><td>{{ c.peer_id }} {{ c.peer_name }}</td><td>{{ c.ip }}</td></tr>
+{% else %}<tr><td colspan="5" class="muted">{{ _("No events yet.") }}</td></tr>{% endfor %}
+</table>
+{% endblock %}
