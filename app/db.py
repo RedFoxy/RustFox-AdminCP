@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, inspect, text
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from .config import get_settings
@@ -11,7 +11,7 @@ from .config import get_settings
 
 def utcnow() -> datetime:
     """Naive UTC datetime (SQLite does not store the time zone)."""
-    return datetime.now(timezone.utc).replace(tzinfo=None)
+    return datetime.now(UTC).replace(tzinfo=None)
 
 
 class Base(DeclarativeBase):
@@ -44,18 +44,35 @@ def init_engine(url: str | None = None):
     from . import models  # noqa: F401  registers the tables
     Base.metadata.create_all(_engine)
     added = _add_missing_columns(_engine)
-    from sqlalchemy import text
     with _engine.begin() as conn:
+        _sync_indexes(conn)
         if ("users", "verification_exempt") in added:
             # users created before email confirmation existed keep signing in as before
             conn.execute(text("UPDATE users SET verification_exempt = 1"))
-        # connection log values were stored in Italian before 2026.12.3: switch them to the English keys
-        for old, new in LEGACY_CONN_ACTIONS.items():
-            conn.execute(text("UPDATE audit_conn SET action = :new WHERE action = :old"), {"new": new, "old": old})
-        for old, new in LEGACY_CONN_AUTH.items():
-            conn.execute(text("UPDATE audit_conn SET auth = replace(auth, :old, :new) WHERE auth LIKE :pat"),
-                         {"new": new, "old": old, "pat": f"%{old}%"})
+        if not conn.execute(text("SELECT 1 FROM settings WHERE key = :k"), {"k": CONN_MIGRATED}).first():
+            # connection log values were stored in Italian before 2026.12.3: switch them to the English keys (once)
+            for old, new in LEGACY_CONN_ACTIONS.items():
+                conn.execute(text("UPDATE audit_conn SET action = :new WHERE action = :old"), {"new": new, "old": old})
+            for old, new in LEGACY_CONN_AUTH.items():
+                conn.execute(text("UPDATE audit_conn SET auth = replace(auth, :old, :new) WHERE auth LIKE :pat"),
+                             {"new": new, "old": old, "pat": f"%{old}%"})
+            conn.execute(text("INSERT INTO settings (key, value) VALUES (:k, '1')"), {"k": CONN_MIGRATED})
     return _engine
+
+
+# indexes of earlier versions that no query uses any more
+OBSOLETE_INDEXES = ("ix_login_attempts_ip_time", "ix_login_attempts_ip_key", "ix_audit_conn_nonce",
+                    "ix_audit_file_nonce", "ix_audit_alarm_nonce")
+CONN_MIGRATED = "migrated.conn_english"
+
+
+def _sync_indexes(conn) -> None:
+    """Existing databases: adds the indexes declared in the models and drops the obsolete ones."""
+    for table in Base.metadata.sorted_tables:
+        for index in table.indexes:
+            index.create(conn, checkfirst=True)
+    for name in OBSOLETE_INDEXES:
+        conn.execute(text(f'DROP INDEX IF EXISTS "{name}"'))
 
 
 LEGACY_CONN_ACTIONS = {"nuova": "new", "autorizzata": "authorized", "chiusa": "closed",
@@ -69,7 +86,6 @@ def _add_missing_columns(engine) -> set[tuple[str, str]]:
     added: set[tuple[str, str]] = set()
     if engine.dialect.name != "sqlite":
         return added
-    from sqlalchemy import inspect, text
     insp = inspect(engine)
     with engine.begin() as conn:
         for table in Base.metadata.sorted_tables:
@@ -84,9 +100,6 @@ def _add_missing_columns(engine) -> set[tuple[str, str]]:
                 clause = f" DEFAULT {default!r}" if isinstance(default, (int, str)) else ""
                 conn.execute(text(f'ALTER TABLE "{table.name}" ADD COLUMN "{col.name}" {ddl}{clause}'))
                 added.add((table.name, col.name))
-                if col.index:
-                    conn.execute(text(f'CREATE INDEX IF NOT EXISTS "ix_{table.name}_{col.name}" '
-                                      f'ON "{table.name}" ("{col.name}")'))
     return added
 
 

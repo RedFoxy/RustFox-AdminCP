@@ -4,7 +4,7 @@
 <p><a href="/admin/ab/{{ b.id }}#contatti">← {{ _("Address book of {name}", name=label) if b.personal else b.name }}</a></p>
 <h1>{{ p.alias or p.rd_id }} <span class="muted">{{ p.rd_id }}</span></h1>
 <form method="post" class="card">
-  <input type="hidden" name="csrf" value="{{ csrf }}">
+  {{ csrf_field() }}
   <div class="grid2"><div>
   <label>{{ _("Alias") }} <input name="alias" value="{{ p.alias }}" maxlength="128"></label>
   <label>{{ _("Note") }} <input name="note" value="{{ p.note }}" maxlength="1000"></label>

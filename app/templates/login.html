@@ -1,6 +1,7 @@
 {% extends "base.html" %}
+{% from "_macros.html" import turnstile_script, turnstile_widget with context %}
 {% block title %}{{ _("Sign in") }} · RustFox AdminCP{% endblock %}
-{% block head %}<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>{% endblock %}
+{% block head %}{{ turnstile_script() }}{% endblock %}
 {% block mainclass %}narrow{% endblock %}
 {% block content %}
 <h1>RustFox AdminCP</h1>
@@ -9,7 +10,7 @@
   <input type="hidden" name="pre" value="{{ pre }}">
   <label>{{ _("Username") }} <input name="username" autocomplete="username" required maxlength="64" autofocus></label>
   <label>{{ _("Password") }} <input name="password" type="password" autocomplete="current-password" required maxlength="256"></label>
-  <div class="cf-turnstile" data-sitekey="{{ site_key }}" data-action="{{ action }}" data-theme="auto"></div>
+  {{ turnstile_widget(site_key, action) }}
   <button class="primary">{{ _("Sign in") }}</button>
 </form>
 <p><a href="{{ paths.forgot }}">{{ _("Forgot your password?") }}</a></p>

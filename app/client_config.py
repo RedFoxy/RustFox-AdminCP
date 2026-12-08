@@ -13,6 +13,7 @@ import zipfile
 
 from .config import get_settings
 from .i18n import N_, default_language, translator
+from .settings_store import get_value as _get, put_value as _put
 
 
 def server_config() -> dict:
@@ -181,21 +182,6 @@ GEN_KEY = "download_otp_gen"
 DOWNLOAD_PATH = "/download"
 OLD_DOWNLOAD_PATH = "/scarica"  # kept so links sent before 2026.12.3 keep working
 OTP_PERIOD = 600
-
-
-def _get(db, key: str) -> str:
-    from .models import Setting
-    row = db.get(Setting, key)
-    return row.value if row else ""
-
-
-def _put(db, key: str, value: str) -> None:
-    from .models import Setting
-    row = db.get(Setting, key)
-    if not row:
-        row = Setting(key=key)
-        db.add(row)
-    row.value = value
 
 
 def download_enabled(db) -> bool:

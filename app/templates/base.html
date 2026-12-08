@@ -9,8 +9,8 @@
 {% block head %}{% endblock %}
 </head>
 <body>
-{% macro lang_menu(extra="") -%}
-<details class="dd lang-dd {{ extra }}">
+{% macro lang_menu() -%}
+<details class="dd right">
   <summary aria-label="{{ _("Language") }}: {{ languages[lang] }}" title="{{ languages[lang] }}"><img class="flag" src="/static/flags/{{ lang }}.svg" alt=""><span class="caret" aria-hidden="true"></span></summary>
   <div class="dd-menu">{% for code, name in languages.items() %}
     <a href="/lang/{{ code }}?next={{ here|urlencode }}" hreflang="{{ code }}" lang="{{ code }}"{% if code == lang %} class="current" aria-current="true"{% endif %}><img class="flag" src="/static/flags/{{ code }}.svg" alt=""> {{ name }}</a>{% endfor %}
@@ -35,13 +35,13 @@
     {% if is_admin %}{{ menu(_("System"), [("/admin/client", _("Install client")), ("/admin/settings", _("Settings"))]) }}{% endif %}
   </nav>
   <div class="who">
-    {{ lang_menu("right") }}
+    {{ lang_menu() }}
     <details class="dd right">
       <summary>{{ me.username }}{% if is_admin %} <span class="pill admin">admin</span>{% endif %}<span class="caret" aria-hidden="true"></span></summary>
       <div class="dd-menu">
         <a href="/admin/account"{% if here.startswith("/admin/account") %} class="current" aria-current="page"{% endif %}>{{ _("My account") }}</a>
         <form method="post" action="/admin/logout">
-          <input type="hidden" name="csrf" value="{{ csrf }}">
+          {{ csrf_field() }}
           <button class="link">{{ _("Sign out") }}</button>
         </form>
       </div>
@@ -57,7 +57,7 @@
 {% if error %}<div class="banner err">{{ error }}</div>{% endif %}
 {% block content %}{% endblock %}
 </main>
-{% if not (me and sess and sess.stage == "full") %}<div class="corner">{{ lang_menu("right") }}</div>{% endif %}
+{% if not (me and sess and sess.stage == "full") %}<div class="corner">{{ lang_menu() }}</div>{% endif %}
 <footer class="foot muted"><a href="https://github.com/RedFoxy/RustFox-AdminCP" rel="noopener" target="_blank">RustFox AdminCP{% if is_admin %} {{ version }}{% endif %}</a>
   by <a href="https://redfoxy.it" rel="noopener" target="_blank">Massimo "RedFoxy Darrest" Cicciò</a></footer>
 <script src="/static/menu.js" defer></script>

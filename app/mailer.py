@@ -52,14 +52,9 @@ def valid_email(v: str) -> bool:
     return len(v) <= 254 and bool(EMAIL_RE.match(v))
 
 
-def _from_parts(s: Settings | None = None) -> tuple[str, str]:
-    name, addr = parseaddr((s or get_settings()).smtp_from)
-    return name, addr
-
-
 def build(to: str, subject: str, body: str, lang: str = "en", s: Settings | None = None) -> EmailMessage:
     to = normalize_email(to)
-    name, sender = _from_parts(s)
+    name, sender = parseaddr((s or get_settings()).smtp_from)
     if not valid_email(to) or not valid_email(sender.lower()):
         raise MailError("invalid email address")
     if any(c in subject for c in "\r\n"):
@@ -129,25 +124,30 @@ def _send_smtp(msg: EmailMessage, s: Settings) -> None:
 
 # ---------------------------------------------------------------- Gmail API
 
-def gmail_token_problem(raw: bytes) -> str | None:
-    """Checks an uploaded token.json; returns an English problem description or None."""
+def _parse_gmail_token(raw: bytes) -> tuple[dict, str | None]:
+    """(token data, problem): the problem is an English description, or None if the token.json is usable."""
     if len(raw) > MAX_TOKEN_FILE:
-        return N_("The file is too big to be a token.json.")
+        return {}, N_("The file is too big to be a token.json.")
     try:
         data = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, ValueError):
-        return N_("The file isn't valid JSON.")
+        return {}, N_("The file isn't valid JSON.")
     if not isinstance(data, dict):
-        return N_("The file isn't a token.json.")
+        return {}, N_("The file isn't a token.json.")
     for key in ("client_id", "client_secret", "refresh_token"):
         if not isinstance(data.get(key), str) or not data[key]:
-            return N_("The token.json has no refresh_token, client_id or client_secret: create it again with scripts/gmail-token.py.")
+            return data, N_("The token.json has no refresh_token, client_id or client_secret: create it again with scripts/gmail-token.py.")
     scopes = data.get("scopes") or data.get("scope") or []
     if isinstance(scopes, str):
         scopes = scopes.split()
     if scopes and GMAIL_SCOPE not in scopes:
-        return N_("The token.json wasn't created for the gmail.send permission.")
-    return None
+        return data, N_("The token.json wasn't created for the gmail.send permission.")
+    return data, None
+
+
+def gmail_token_problem(raw: bytes) -> str | None:
+    """Checks an uploaded token.json."""
+    return _parse_gmail_token(raw)[1]
 
 
 def save_gmail_token(raw: bytes) -> None:
@@ -191,10 +191,9 @@ def _gmail_access_token(client: httpx.Client, s: Settings) -> str:
             raw = f.read(MAX_TOKEN_FILE + 1)
     except OSError as exc:
         raise MailError("Gmail token not found: upload token.json in Settings") from exc
-    problem = gmail_token_problem(raw)
+    data, problem = _parse_gmail_token(raw)
     if problem:
         raise MailError(problem)
-    data = json.loads(raw)
     r = client.post(GOOGLE_TOKEN_URL, data={
         "client_id": data["client_id"], "client_secret": data["client_secret"],
         "refresh_token": data["refresh_token"], "grant_type": "refresh_token"})

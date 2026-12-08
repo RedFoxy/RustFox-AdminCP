@@ -15,11 +15,11 @@
 <table><tr><th>{{ _("Name") }}</th><th>{{ _("Note") }}</th><th>{{ _("Contacts") }}</th><th>{{ _("Assigned to") }}</th><th>{{ _("Updated") }}</th></tr>
 {% for b in shared %}
 <tr><td><a href="/admin/ab/{{ b.id }}">{{ b.name }}</a></td><td>{{ b.note }}</td><td>{{ counts.get(b.id, 0) }}</td>
-<td>{{ rules.get(b.id, [])|join(", ") or _("administrators only") }}</td><td>{{ b.updated_at|dt }}</td></tr>
+<td>{% for r in rules.get(b.id, []) %}{{ _("user {name}", name=r.user.username) if r.user else _("group {name}", name=r.group.name) }} ({{ _(rule_names[r.rule]) }}){% if not loop.last %}, {% endif %}{% else %}{{ _("administrators only") }}{% endfor %}</td><td>{{ b.updated_at|dt }}</td></tr>
 {% else %}<tr><td colspan="5" class="muted">{{ _("No shared address books yet.") }}</td></tr>{% endfor %}
 </table>
 <form method="post" action="/admin/ab/new" class="card row">
-  <input type="hidden" name="csrf" value="{{ csrf }}">
+  {{ csrf_field() }}
   <input name="name" placeholder="{{ _("New address book name (e.g. Customers)") }}" maxlength="64" required>
   <input name="note" placeholder="{{ _("Note") }}" maxlength="255">
   <button class="primary">{{ _("Create address book") }}</button>

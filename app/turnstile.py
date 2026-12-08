@@ -6,6 +6,7 @@ import logging
 import httpx
 
 from .config import get_settings
+from .i18n import N_
 
 log = logging.getLogger(__name__)
 
@@ -49,7 +50,7 @@ async def secret_problem(secret: str) -> str | None:
             codes = r.json().get("error-codes") or []
     except Exception as exc:
         log.warning("Turnstile unreachable: %s", exc)
-        return "Can't reach Cloudflare right now: try again later."
+        return N_("Can't reach Cloudflare right now: try again later.")
     if "invalid-input-secret" in codes or "missing-input-secret" in codes:
-        return "Cloudflare doesn't recognise this Secret Key."
+        return N_("Cloudflare doesn't recognise this Secret Key.")
     return None

@@ -1,4 +1,4 @@
-"""Public /scarica page: whoever has the OTP code shown in the admin panel downloads the installer."""
+"""Public /download page: whoever has the OTP code shown in the admin panel downloads the installer."""
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Form, Request
@@ -8,21 +8,17 @@ from sqlalchemy.orm import Session
 from . import client_config, turnstile
 from .config import get_settings
 from .db import get_db
-from .security import consteq, ip_blocked, new_token, record_attempt
-from .web import audit, client_ip, render, same_origin
+from .security import ip_blocked, record_attempt
+from .web import audit, client_ip, pre_ok, render_with_pre
 
 router = APIRouter()
 
 
 def _page(request: Request, db: Session, error: str = "", status: int = 200):
-    s = get_settings()
-    pre = new_token()
-    resp = render(request, "download.html", {
-        "error": error, "pre": pre, "site_key": s.turnstile_site_key, "action": turnstile.DOWNLOAD_ACTION,
+    resp = render_with_pre(request, "download.html", {
+        "error": error, "site_key": get_settings().turnstile_site_key, "action": turnstile.DOWNLOAD_ACTION,
         "enabled": client_config.download_enabled(db),
-    }, status=status)
-    resp.set_cookie(s.pre_cookie, pre, max_age=900, path="/", secure=s.cookie_secure,
-                    httponly=True, samesite="strict")
+    }, status)
     resp.headers["X-Robots-Tag"] = "noindex"
     return resp
 
@@ -42,7 +38,7 @@ async def download_submit(
 ):
     s = get_settings()
     ip = client_ip(request)
-    if not same_origin(request) or not pre or not consteq(pre, request.cookies.get(s.pre_cookie, "")):
+    if not pre_ok(request, pre):
         return _page(request, db, "This page expired, please try again.", 400)
     if not client_config.download_enabled(db):
         return _page(request, db, status=404)

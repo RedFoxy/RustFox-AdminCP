@@ -20,7 +20,6 @@ PREFIX = "cfg."
 PENDING = "pending."          # Turnstile keys waiting for their test
 RELOAD_SECONDS = 15           # periodic reload (e.g. after reset-settings from the shell)
 HOST_RE = re.compile(r"^[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?$")
-TEST_KEY_PREFIXES = ("1x0000", "2x0000", "3x0000")
 
 
 @dataclass(frozen=True)
@@ -121,7 +120,13 @@ def maybe_reload(session_factory) -> None:
         db.close()
 
 
-def _put(db, key: str, value: str | None) -> None:
+def get_value(db, key: str) -> str:
+    row = db.get(Setting, key)
+    return row.value if row else ""
+
+
+def put_value(db, key: str, value: str | None) -> None:
+    """Writes a row of the settings table; None removes it."""
     row = db.get(Setting, key)
     if value is None:
         if row:
@@ -175,13 +180,13 @@ def save(db, values: dict[str, str], reset: set[str]) -> list[str]:
     for name in BY_NAME:
         if name in reset:
             if name in config.overrides():
-                _put(db, PREFIX + name, None)
+                put_value(db, PREFIX + name, None)
                 changed.append(name)
             continue
         if name not in clean or clean[name] == getattr(cur, name):
             continue
         # same as .env: no override stored
-        _put(db, PREFIX + name, None if clean[name] == getattr(base, name) else str(clean[name]))
+        put_value(db, PREFIX + name, None if clean[name] == getattr(base, name) else str(clean[name]))
         changed.append(name)
     _check_consistency(clean, reset)
     return changed
@@ -236,8 +241,8 @@ def turnstile_key_problem(site_key: str, secret: str) -> UserError | None:
 
 
 def set_pending_turnstile(db, site_key: str, secret: str) -> None:
-    _put(db, PENDING + "turnstile_site_key", site_key)
-    _put(db, PENDING + "turnstile_secret_key", secret)
+    put_value(db, PENDING + "turnstile_site_key", site_key)
+    put_value(db, PENDING + "turnstile_secret_key", secret)
 
 
 def pending_turnstile(db) -> tuple[str, str] | None:
@@ -249,22 +254,22 @@ def pending_turnstile(db) -> tuple[str, str] | None:
 
 def clear_pending_turnstile(db) -> None:
     for n in TURNSTILE:
-        _put(db, PENDING + n, None)
+        put_value(db, PENDING + n, None)
 
 
 def activate_pending_turnstile(db) -> bool:
     p = pending_turnstile(db)
     if not p:
         return False
-    _put(db, PREFIX + "turnstile_site_key", p[0])
-    _put(db, PREFIX + "turnstile_secret_key", p[1])
+    put_value(db, PREFIX + "turnstile_site_key", p[0])
+    put_value(db, PREFIX + "turnstile_secret_key", p[1])
     clear_pending_turnstile(db)
     return True
 
 
 def reset_turnstile(db) -> None:
     for n in TURNSTILE:
-        _put(db, PREFIX + n, None)
+        put_value(db, PREFIX + n, None)
     clear_pending_turnstile(db)
 
 

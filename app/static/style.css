@@ -120,7 +120,7 @@ th { background: var(--bg); color: var(--muted); font-size: .7rem; font-weight: 
 tr:hover td { background: var(--bg); }
 tr.fail td { color: var(--err); }
 .card table { border: none; border-radius: 0; }
-table.settings { border: none; table-layout: fixed; margin-bottom: 8px; }
+table.settings { table-layout: fixed; margin-bottom: 8px; }
 table.settings td:nth-child(3) { width: 150px; }
 .card table.settings + h3 { margin-top: 26px; padding-top: 18px; border-top: 1px solid var(--line); }
 table.settings td { padding: 10px 10px 10px 0; }
@@ -162,7 +162,6 @@ dd { margin: 0; word-break: break-word; }
 pre, code { font-family: var(--mono); font-size: .85rem; }
 code { background: var(--hover); padding: 1px 5px; border-radius: 4px; }
 pre { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 12px; overflow-x: auto; }
-pre code { background: none; padding: 0; }
 .secret { word-break: break-all; }
 .qr { display: block; margin: 12px auto; background: #fff; padding: 8px; border-radius: 8px; }
 .otp { font-family: var(--mono); font-size: 1.6rem; letter-spacing: .15em; }

@@ -1,24 +1,22 @@
 """Panel: shared address books (creation, contacts, tags, assignments) and personal address books."""
 from __future__ import annotations
 
+from collections import Counter
+
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import Response
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from . import addressbook as ab
 from .db import get_db
 from .i18n import Text
 from .models import AbBook, AbPeer, AbRule, AbTag, Device, Group, User
 from .visibility import can_see_device, visible_devices_stmt
-from .web import audit, check_csrf, redirect, render, require_admin
+from .web import audit, check_csrf, current_user as _me, redirect, render, require_admin
 
 router = APIRouter(prefix="/admin/ab", dependencies=[Depends(check_csrf)])
 ADMIN = [Depends(require_admin)]
-
-
-def _me(request: Request) -> User:
-    return request.state.admin.user
 
 
 def _rule(db: Session, me: User, b: AbBook) -> int:
@@ -47,8 +45,19 @@ def _owner_name(b: AbBook) -> str:
     return b.owner.username if b.owner else "?"
 
 
+def _title(b: AbBook) -> str:
+    """Name shown on the page: the owner for a personal address book."""
+    return _owner_name(b) if b.personal else b.name
+
+
 def _label(b: AbBook) -> str:
-    return f"personal: {b.owner.username if b.owner else '?'}" if b.personal else b.name
+    """Name written in the audit log."""
+    return f"personal: {_owner_name(b)}" if b.personal else b.name
+
+
+def _rule_target(r: AbRule) -> str:
+    """Who an assignment is for, in the audit log."""
+    return f"user {r.user.username}" if r.user else f"group {r.group.name}" if r.group else "?"
 
 
 def _back(b: AbBook, m: str, anchor: str = "") -> object:
@@ -73,17 +82,16 @@ def _book_page(request: Request, db: Session, b: AbBook, error: str = "", status
     rules = db.scalars(select(AbRule).where(AbRule.book_id == b.id)).all()
     in_book = {p.rd_id for p in peers}
     me = _me(request)
-    devices = [d for d in db.scalars(visible_devices_stmt(me)) if d.rd_id not in in_book]
+    devices = [d for d in db.scalars(visible_devices_stmt(me).order_by(Device.rd_id)) if d.rd_id not in in_book]
     rule = _rule(db, me, b)
     return render(request, "ab_book.html", {
         "rule": rule, "can_write": rule >= ab.WRITE, "can_manage": rule >= ab.FULL,
-        "b": b, "label": _owner_name(b) if b.personal else b.name, "peers": peers, "tags": tags, "rules": rules, "devices": devices,
+        "b": b, "label": _title(b), "peers": peers, "tags": tags, "rules": rules, "devices": devices,
         "users": db.scalars(select(User).order_by(User.username)).all() if me.is_admin else [],
         "groups": db.scalars(select(Group).order_by(Group.name)).all() if me.is_admin else [],
         "rule_names": ab.RULES, "peer_tags": ab.peer_tags, "hexcolor": ab.color_to_hex,
         "tag_ids": {t.name: t.id for t in tags},
-        "tag_count": {t.name: sum(t.name in ab.peer_tags(p) for p in peers) for t in tags},
-        "max_peers": ab.MAX_PEERS_PER_BOOK, "error": error,
+        "tag_count": Counter(t for p in peers for t in set(ab.peer_tags(p))), "error": error,
     }, status)
 
 
@@ -92,22 +100,21 @@ def _book_page(request: Request, db: Session, b: AbBook, error: str = "", status
 @router.get("")
 def ab_list(request: Request, db: Session = Depends(get_db)):
     me = _me(request)
+    counts = dict(db.execute(select(AbPeer.book_id, func.count()).group_by(AbPeer.book_id)).all())
     if not me.is_admin:
         mine = ab.personal_book(db, me)
         books = ab.shared_books_for(db, me)
-        counts = dict(db.execute(select(AbPeer.book_id, func.count()).group_by(AbPeer.book_id)).all())
         return render(request, "ab_list.html", {"mine": mine, "books": books, "counts": counts,
                                                 "rule_names": ab.RULES})
-    counts = dict(db.execute(select(AbPeer.book_id, func.count()).group_by(AbPeer.book_id)).all())
     shared = db.scalars(select(AbBook).where(AbBook.personal.is_(False)).order_by(AbBook.name)).all()
-    rules = {}
-    for r in db.scalars(select(AbRule)):
-        who = f"utente {r.user.username}" if r.user else f"gruppo {r.group.name}" if r.group else "?"
-        rules.setdefault(r.book_id, []).append(f"{who} ({ab.RULES.get(r.rule, r.rule)})")
+    rules: dict[int, list] = {}
+    for r in db.scalars(select(AbRule).options(selectinload(AbRule.user), selectinload(AbRule.group))):
+        if r.user or r.group:
+            rules.setdefault(r.book_id, []).append(r)
     personal = {b.owner_id: b for b in db.scalars(select(AbBook).where(AbBook.personal.is_(True)))}
     users = db.scalars(select(User).order_by(User.username)).all()
     return render(request, "ab_list.html", {"shared": shared, "counts": counts, "rules": rules,
-                                            "personal": personal, "users": users})
+                                            "personal": personal, "users": users, "rule_names": ab.RULES})
 
 
 @router.post("/new", dependencies=ADMIN)
@@ -203,21 +210,25 @@ async def peer_add(request: Request, bid: int, rd_id: str = Form("", max_length=
 @router.post("/{bid}/peers/add-devices")
 async def peer_add_devices(request: Request, bid: int, db: Session = Depends(get_db)):
     b = _book(db, bid, request, ab.WRITE)
+    me = _me(request)
+    ids = {int(d) for d in (await _form_list(request, "device"))[:ab.MAX_PEERS_PER_BOOK] if d.isdigit()}
+    in_book = set(db.scalars(select(AbPeer.rd_id).where(AbPeer.book_id == b.id)))
+    room = ab.MAX_PEERS_PER_BOOK - len(in_book)
     added = []
-    try:
-        for did in (await _form_list(request, "device"))[:ab.MAX_PEERS_PER_BOOK]:
-            dev = db.get(Device, int(did)) if did.isdigit() else None
-            if dev and not can_see_device(_me(request), dev):
-                dev = None
-            if not dev or ab.get_peer(db, b, dev.rd_id) or not ab.valid_peer_id(dev.rd_id):
-                continue
-            ab.add_peer(db, b, {"id": dev.rd_id, "alias": dev.alias or dev.hostname, "hostname": dev.hostname,
-                                "username": dev.os_username, "platform": _platform(dev.os)})
-            added.append(dev.rd_id)
-    except ab.AbError as e:
-        db.rollback()
-        return _book_page(request, db, b, e, 400)
+    for dev in db.scalars(select(Device).where(Device.id.in_(ids)).order_by(Device.rd_id)) if ids else []:
+        if dev.rd_id in in_book or not ab.valid_peer_id(dev.rd_id) or not can_see_device(me, dev):
+            continue
+        if len(added) >= room:
+            db.rollback()
+            return _book_page(request, db, b, ab.AbError("This address book already has {n} contacts",
+                                                          n=ab.MAX_PEERS_PER_BOOK), 400)
+        p = AbPeer(book_id=b.id, rd_id=dev.rd_id)
+        db.add(p)
+        ab.apply_peer_fields(db, b, p, {"alias": dev.alias or dev.hostname, "hostname": dev.hostname,
+                                        "username": dev.os_username, "platform": _platform(dev.os)})
+        added.append(dev.rd_id)
     if added:
+        ab.touch(b)
         audit(db, request, _me(request), "ab_peer_add", f"{_label(b)}: {', '.join(added)}")
     db.commit()
     return _back(b, "created", "#contatti")
@@ -230,7 +241,7 @@ def peer_edit(request: Request, bid: int, pid: int, db: Session = Depends(get_db
     if not p or p.book_id != b.id:
         raise HTTPException(404, "Contact not found")
     tags = db.scalars(select(AbTag).where(AbTag.book_id == b.id).order_by(AbTag.name)).all()
-    return render(request, "ab_peer.html", {"b": b, "label": _owner_name(b) if b.personal else b.name, "p": p, "tags": tags,
+    return render(request, "ab_peer.html", {"b": b, "label": _title(b), "p": p, "tags": tags,
                                             "current": set(ab.peer_tags(p))})
 
 
@@ -336,7 +347,7 @@ def rule_add(request: Request, bid: int, target: str = Form(..., max_length=20),
         r = AbRule(book_id=b.id, user_id=obj.id if kind == "u" else None, group_id=obj.id if kind == "g" else None)
         db.add(r)
     r.rule = _rule_value(rule)
-    who = f"utente {obj.username}" if kind == "u" else f"gruppo {obj.name}"
+    who = f"user {obj.username}" if kind == "u" else f"group {obj.name}"
     audit(db, request, _me(request), "ab_share", f"{b.name}: {who} = {ab.RULES[r.rule]}")
     db.commit()
     return _back(b, "saved", "#assegnazioni")
@@ -349,7 +360,7 @@ def rule_save(request: Request, bid: int, rid: int, rule: str = Form("1"), db: S
     if not r or r.book_id != b.id:
         raise HTTPException(404, "Assignment not found")
     r.rule = _rule_value(rule)
-    audit(db, request, _me(request), "ab_share", f"{b.name}: regola {rid} = {ab.RULES[r.rule]}")
+    audit(db, request, _me(request), "ab_share", f"{b.name}: {_rule_target(r)} = {ab.RULES[r.rule]}")
     db.commit()
     return _back(b, "saved", "#assegnazioni")
 
@@ -359,7 +370,7 @@ def rule_delete(request: Request, bid: int, rid: int, db: Session = Depends(get_
     b = _shared(db, bid, request)
     r = db.get(AbRule, rid)
     if r and r.book_id == b.id:
-        who = f"utente {r.user.username}" if r.user else f"gruppo {r.group.name}" if r.group else "?"
+        who = _rule_target(r)
         db.delete(r)
         audit(db, request, _me(request), "ab_unshare", f"{b.name}: {who}")
         db.commit()

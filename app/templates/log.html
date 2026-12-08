@@ -5,7 +5,7 @@
 <table><tr><th>{{ _("Date") }}</th><th>{{ _("User") }}</th><th>{{ _("Action") }}</th><th>{{ _("Details") }}</th><th>{{ _("IP") }}</th></tr>
 {% for l in logs %}<tr><td>{{ l.created_at|dt }}</td><td>{{ l.username }}</td><td>{{ l.action }}</td><td>{{ l.detail }}</td><td>{{ l.ip }}</td></tr>
 {% else %}<tr><td colspan="5" class="muted">{{ _("Nothing here yet.") }}</td></tr>{% endfor %}</table>
-<p class="pager">{% if p > 1 %}<a href="?p={{ p-1 }}">← {{ _("Newer") }}</a>{% endif %} {% if logs|length == 50 %}<a href="?p={{ p+1 }}">{{ _("Older") }} →</a>{% endif %}</p>
+<p class="pager">{% if p > 1 %}<a href="?p={{ p-1 }}">← {{ _("Newer") }}</a>{% endif %} {% if more %}<a href="?p={{ p+1 }}">{{ _("Older") }} →</a>{% endif %}</p>
 <h2>{{ _("Last 100 sign-in attempts") if is_admin else _("Last 100 sign-in attempts with your username") }}</h2>
 <table><tr><th>{{ _("Date") }}</th><th>{{ _("Where") }}</th><th>{{ _("User") }}</th><th>{{ _("IP") }}</th><th>{{ _("Result") }}</th><th>{{ _("Reason") }}</th></tr>
 {% for a in attempts %}<tr class="{{ '' if a.success else 'fail' }}"><td>{{ a.created_at|dt }}</td><td>{{ a.source }}</td><td>{{ a.username }}</td><td>{{ a.ip }}</td><td>{{ _("ok") if a.success else _("failed") }}</td><td>{{ a.reason }}</td></tr>

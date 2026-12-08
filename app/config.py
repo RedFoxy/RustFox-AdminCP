@@ -11,6 +11,7 @@ from urllib.parse import urlparse
 # the panel shows a warning meanwhile.
 TURNSTILE_TEST_SITE_KEY = "1x00000000000000000000AA"
 TURNSTILE_TEST_SECRET_KEY = "1x0000000000000000000000000000000AA"
+TURNSTILE_TEST_PREFIXES = ("1x0000", "2x0000", "3x0000")   # every Cloudflare test secret starts like this
 
 
 def _bool(name: str, default: bool) -> bool:
@@ -80,7 +81,7 @@ class Settings:
 
     @property
     def turnstile_is_test(self) -> bool:
-        return self.turnstile_secret_key.startswith(("1x0000", "2x0000", "3x0000"))
+        return self.turnstile_secret_key.startswith(TURNSTILE_TEST_PREFIXES)
 
     @property
     def allowed_hosts(self) -> list[str]:
@@ -145,8 +146,9 @@ def config_problems(s: Settings) -> list[str]:
         probs.append("SMTP_SECURITY must be starttls, ssl or none")
     if s.mail_transport not in ("smtp", "gmail"):
         probs.append("MAIL_TRANSPORT must be smtp or gmail")
-    if s.default_language not in ("en", "it", "fr", "es"):
-        probs.append("DEFAULT_LANGUAGE must be one of: en, it, fr, es")
+    from .i18n import LANGUAGES   # i18n reads the settings lazily, so there's no import loop
+    if s.default_language not in LANGUAGES:
+        probs.append("DEFAULT_LANGUAGE must be one of: " + ", ".join(LANGUAGES))
     if not s.id_server:
         probs.append("ID_SERVER is missing (host name of your RustDesk hbbs server, e.g. rustdesk.example.com)")
     return probs

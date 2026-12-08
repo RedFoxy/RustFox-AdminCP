@@ -1,4 +1,5 @@
 import os
+import re
 import tempfile
 
 import pyotp
@@ -25,6 +26,7 @@ from app.security import hash_password  # noqa: E402
 
 ADMIN_PW = "correct horse battery staple"
 USER_PW = "another long password 42"
+DEV = {"id": "123456789", "uuid": "dXVpZA=="}   # a RustDesk device as the client reports it
 
 
 @pytest.fixture(autouse=True)
@@ -69,22 +71,26 @@ def make_user(db, username="admin", pw=ADMIN_PW, admin=True, totp=True, group_id
     return u
 
 
-def get_pre(client):
-    r = client.get("/admin/login")
-    import re
+def get_pre(client, url="/admin/login"):
+    """The one-off value of a public form (sign-in, download, password reset...)."""
+    r = client.get(url)
+    assert r.status_code == 200
     return re.search(r'name="pre" value="([^"]+)"', r.text).group(1)
 
 
 def get_csrf(html):
-    import re
     return re.search(r'name="csrf" value="([^"]+)"', html).group(1)
+
+
+def post_login(client, username="admin", pw=ADMIN_PW, captcha="ok"):
+    """First step of the panel sign-in: username, password and captcha."""
+    return client.post("/admin/login", data={"username": username, "password": pw, "pre": get_pre(client),
+                                             "cf-turnstile-response": captcha}, follow_redirects=False)
 
 
 def admin_login(client, db, username="admin"):
     u = db.query(User).filter_by(username=username).one()
-    pre = get_pre(client)
-    r = client.post("/admin/login", data={"username": username, "password": ADMIN_PW, "pre": pre,
-                                          "cf-turnstile-response": "ok"}, follow_redirects=False)
+    r = post_login(client, username)
     assert r.status_code == 303 and r.headers["location"] == "/admin/2fa"
     page = client.get("/admin/2fa")
     code = pyotp.TOTP(u.totp_secret).now()

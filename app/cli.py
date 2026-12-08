@@ -12,8 +12,9 @@ import getpass
 import secrets
 import sys
 
+from . import accounts
 from .db import SessionLocal, init_engine
-from .models import AdminSession, ClientToken, User
+from .models import AdminSession, User
 from .security import hash_password, password_problem
 
 
@@ -30,7 +31,7 @@ def _ask_password(username: str) -> str:
             return pw
         err = password_problem(pw, username)
         if err:
-            print(err if isinstance(err, str) else str(err))
+            print(err)
             continue
         if getpass.getpass("Repeat: ") == pw:
             return pw
@@ -54,8 +55,9 @@ def main(argv: list[str]) -> int:
     db = SessionLocal()
     user = db.query(User).filter_by(username=username).one_or_none()
     if cmd == "create-admin":
-        if user:
-            print("That user already exists.")
+        err = accounts.username_problem(db, username, admin=True)
+        if err:
+            print(err)
             return 1
         db.add(User(username=username, password_hash=hash_password(_ask_password(username)), is_admin=True, must_change_password=True,
                     verification_exempt=True))
@@ -66,13 +68,11 @@ def main(argv: list[str]) -> int:
         print("User not found.")
         return 1
     if cmd == "reset-password":
-        user.password_hash = hash_password(_ask_password(username))
+        accounts.set_password(db, user, _ask_password(username))
         user.must_change_password = True
-        db.query(ClientToken).filter_by(user_id=user.id).update({"revoked": True})
     elif cmd == "reset-2fa":
         user.totp_secret, user.totp_enabled, user.totp_last_step = None, False, 0
-    user.locked_until, user.failed_count = None, 0
-    user.client_locked_until, user.client_failed_count = None, 0
+    accounts.unlock(user)
     db.query(AdminSession).filter_by(user_id=user.id).delete()
     db.commit()
     print("Done.")

@@ -1,15 +1,17 @@
 """Settings page (administrators only)."""
 from __future__ import annotations
 
+import asyncio
+
 from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
 from sqlalchemy.orm import Session
 
 from . import settings_store as st
 from . import mailer, turnstile
-from .i18n import Text, UserError
+from .i18n import Text
 from .config import base_settings, get_settings
 from .db import get_db
-from .web import audit, check_csrf, client_ip, lang_of, redirect, render, require_admin, tr
+from .web import audit, check_csrf, client_ip, current_user, lang_of, redirect, render, require_admin, tr
 
 router = APIRouter(prefix="/admin/settings", dependencies=[Depends(check_csrf), Depends(require_admin)])
 
@@ -31,8 +33,14 @@ def _page(request: Request, db: Session, error: str = "", status: int = 200, typ
         "ts_source": st.source("turnstile_secret_key"), "ts_test": s.turnstile_is_test,
         "ts_site_key": s.turnstile_site_key, "pending": pending,
         "pending_site_key": pending[0] if pending else "", "action": turnstile.SETTINGS_ACTION,
-        "unsaved": bool(typed), **({"msg": msg} if msg else {}),
+        "unsaved": bool(typed), "mail_group": st.G_MAIL, **({"msg": msg} if msg else {}),
     }, status)
+
+
+def _form_values(form) -> tuple[dict[str, str], set[str]]:
+    """The settings fields sent with the form, and the ones to put back to the .env value."""
+    values = {f.name: str(form.get(f.name, "")) for f in st.FIELDS if f.name in form}
+    return values, {str(v) for v in form.getlist("reset")} & set(st.BY_NAME)
 
 
 @router.get("")
@@ -42,16 +50,14 @@ def settings_page(request: Request, db: Session = Depends(get_db)):
 
 @router.post("")
 async def settings_save(request: Request, db: Session = Depends(get_db)):
-    form = await request.form()
-    values = {f.name: str(form.get(f.name, "")) for f in st.FIELDS if f.name in form}
-    reset = {str(v) for v in form.getlist("reset")} & set(st.BY_NAME)
+    values, reset = _form_values(await request.form())
     try:
         changed = st.save(db, values, reset)
     except ValueError as e:
         db.rollback()
         return _page(request, db, e, 400)
     if changed:
-        audit(db, request, request.state.admin.user, "settings_edit", ", ".join(changed))
+        audit(db, request, current_user(request), "settings_edit", ", ".join(changed))
     db.commit()
     st.load(db)
     return redirect("/admin/settings?m=saved")
@@ -60,11 +66,8 @@ async def settings_save(request: Request, db: Session = Depends(get_db)):
 @router.post("/mail-test")
 async def mail_test(request: Request, db: Session = Depends(get_db)):
     """Sends a test email to the administrator using the values in the form, saved or not."""
-    import asyncio
-    me = request.state.admin.user
-    form = await request.form()
-    typed = {f.name: str(form.get(f.name, "")) for f in st.FIELDS if f.name in form}
-    reset = {str(v) for v in form.getlist("reset")} & set(st.BY_NAME)
+    me = current_user(request)
+    typed, reset = _form_values(await request.form())
     if not me.email:
         return _page(request, db, Text("Set an email address in your account first."), 400, typed)
     try:
@@ -94,7 +97,7 @@ async def gmail_token_upload(request: Request, token: UploadFile = File(...), db
     if problem:
         return _page(request, db, problem, 400)
     mailer.save_gmail_token(raw)
-    audit(db, request, request.state.admin.user, "settings_gmail", "token uploaded")
+    audit(db, request, current_user(request), "settings_gmail", "token uploaded")
     db.commit()
     return redirect("/admin/settings?m=gmail_ok#mail")
 
@@ -102,7 +105,7 @@ async def gmail_token_upload(request: Request, token: UploadFile = File(...), db
 @router.post("/gmail-token/delete")
 def gmail_token_delete(request: Request, db: Session = Depends(get_db)):
     mailer.remove_gmail_token()
-    audit(db, request, request.state.admin.user, "settings_gmail", "token removed")
+    audit(db, request, current_user(request), "settings_gmail", "token removed")
     db.commit()
     return redirect("/admin/settings?m=gmail_removed#mail")
 
@@ -129,7 +132,7 @@ async def turnstile_confirm(request: Request, cf_token: str = Form("", alias="cf
         return _page(request, db, Text("The test with the new keys didn't pass: check that the Site Key and Secret "
                                        "Key belong to the same widget and that your domain is allowed in it."), 400)
     st.activate_pending_turnstile(db)
-    audit(db, request, request.state.admin.user, "settings_turnstile", "new keys activated")
+    audit(db, request, current_user(request), "settings_turnstile", "new keys activated")
     db.commit()
     st.load(db)
     return redirect("/admin/settings?m=ts_on#turnstile")
@@ -145,7 +148,7 @@ def turnstile_cancel(request: Request, db: Session = Depends(get_db)):
 @router.post("/turnstile/reset")
 def turnstile_reset(request: Request, db: Session = Depends(get_db)):
     st.reset_turnstile(db)
-    audit(db, request, request.state.admin.user, "settings_turnstile", "back to the .env keys")
+    audit(db, request, current_user(request), "settings_turnstile", "back to the .env keys")
     db.commit()
     st.load(db)
     return redirect("/admin/settings?m=saved#turnstile")

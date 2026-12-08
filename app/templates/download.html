@@ -1,6 +1,7 @@
 {% extends "base.html" %}
+{% from "_macros.html" import turnstile_script, turnstile_widget with context %}
 {% block title %}{{ _("Download RustDesk") }}{% endblock %}
-{% block head %}{% if enabled %}<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>{% endif %}{% endblock %}
+{% block head %}{% if enabled %}{{ turnstile_script() }}{% endif %}{% endblock %}
 {% block mainclass %}narrow{% endblock %}
 {% block content %}
 <h1>{{ _("Download RustDesk") }}</h1>
@@ -9,11 +10,11 @@
   <p>{{ _("Remote support app for Windows. Enter the 6-digit code you were given.") }}</p>
   <input type="hidden" name="pre" value="{{ pre }}">
   <label>{{ _("Code") }} <input name="code" inputmode="numeric" autocomplete="off" pattern="[0-9 ]{6,7}" maxlength="7" required autofocus></label>
-  <div class="cf-turnstile" data-sitekey="{{ site_key }}" data-action="{{ action }}" data-theme="auto"></div>
+  {{ turnstile_widget(site_key, action) }}
   <button class="primary">{{ _("Download") }}</button>
 </form>
 <div class="card muted">
-  <p>{{ _("After the download, extract the zip, double-click {file} and accept the administrator prompt. If Windows shows a warning, choose \"More info\" and then \"Run anyway\".", file="install-rustdesk.cmd") }}</p>
+  <p>{{ _("After the download, extract the zip, double-click {file} and accept the administrator prompt. If Windows shows a warning, choose \"More info\" and then \"Run anyway\".", file=paths.script) }}</p>
 </div>
 {% else %}
 <div class="card"><p>{{ _("Download isn't available.") }}</p></div>

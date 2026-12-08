@@ -4,26 +4,22 @@ from __future__ import annotations
 import json
 from datetime import timedelta
 
-from fastapi import APIRouter, Depends, Form, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, Form, HTTPException, Request
 from fastapi.responses import Response
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from fastapi import BackgroundTasks
-
 from . import accounts, addressbook, client_config, i18n
-from .mailer import normalize_email, send_quietly
+from .mailer import normalize_email
 from .config import get_settings
 from .db import get_db, utcnow
 from .models import (
     AbBook, AbPeer, AdminLog, AdminSession, AuditAlarm, AuditConn, AuditFile, ClientToken,
     Device, Group, LoginAttempt, User,
 )
-from .security import (
-    check_totp, hash_password, password_problem, verify_password,
-)
-from .visibility import can_see_device, visible_devices_stmt, visible_rd_ids
-from .web import audit, check_csrf, client_ip, redirect, render, require_admin
+from .security import check_totp, hash_password, password_problem, verify_password
+from .visibility import can_see_device, visible_devices_stmt, visible_ids_stmt
+from .web import audit, check_csrf, client_ip, current_user as _me, redirect, render, require_admin, set_lang_cookie
 
 router = APIRouter(prefix="/admin", dependencies=[Depends(check_csrf)])
 ADMIN = [Depends(require_admin)]   # Administrator level only
@@ -40,10 +36,6 @@ def _page(request: Request) -> int:
 
 def _online_cutoff():
     return utcnow() - timedelta(seconds=get_settings().online_seconds)
-
-
-def _me(request: Request) -> User:
-    return request.state.admin.user
 
 
 # ---------------------------------------------------------------- dashboard
@@ -71,8 +63,7 @@ def dashboard(request: Request, db: Session = Depends(get_db)):
 
 def _user_dashboard(request: Request, db: Session, me: User, cutoff):
     devs = db.scalars(visible_devices_stmt(me)).all()
-    ids = {d.rd_id for d in devs}
-    conns = _conn_filter(select(AuditConn), AuditConn, ids)
+    conns = _conn_filter(select(AuditConn), AuditConn, visible_ids_stmt(me))
     stats = {
         "devices": len(devs),
         "online": sum(1 for d in devs if d.last_seen and d.last_seen >= cutoff),
@@ -88,7 +79,7 @@ def _user_dashboard(request: Request, db: Session, me: User, cutoff):
     return render(request, "dashboard.html", {"stats": stats, "recent": recent})
 
 
-def _conn_filter(stmt, model, ids: set[str]):
+def _conn_filter(stmt, model, ids):
     """Events involving the visible devices: connections to them or started from them."""
     if hasattr(model, "peer_id"):
         return stmt.where(or_(model.rd_id.in_(ids), model.peer_id.in_(ids)))
@@ -111,7 +102,7 @@ def devices(request: Request, q: str = "", db: Session = Depends(get_db)):
         like = f"%{q}%"
         stmt = stmt.where(or_(Device.rd_id.like(like), Device.hostname.like(like),
                               Device.alias.like(like), Device.os_username.like(like), Device.note.like(like)))
-    rows = db.scalars(stmt.order_by(Device.last_seen.desc().nulls_last())).all()
+    rows = db.scalars(stmt.order_by(Device.last_seen.desc().nulls_last(), Device.rd_id)).all()
     return render(request, "devices.html", {"rows": rows, "q": q, "cutoff": _online_cutoff()})
 
 
@@ -124,10 +115,11 @@ def device_detail(request: Request, dev_id: int, db: Session = Depends(get_db)):
         sysinfo = dev.sysinfo_json
     conns = db.scalars(select(AuditConn).where(AuditConn.rd_id == dev.rd_id)
                        .order_by(AuditConn.id.desc()).limit(20)).all()
+    admin = _me(request).is_admin   # only administrators assign devices to users and groups
     return render(request, "device.html", {
         "dev": dev, "sysinfo": sysinfo, "conns": conns, "cutoff": _online_cutoff(),
-        "users": db.scalars(select(User).order_by(User.username)).all(),
-        "groups": db.scalars(select(Group).order_by(Group.name)).all(),
+        "users": db.scalars(select(User).order_by(User.username)).all() if admin else [],
+        "groups": _groups(db) if admin else [],
     })
 
 
@@ -185,7 +177,7 @@ def user_create(request: Request, bg: BackgroundTasks, username: str = Form(...,
     username = username.strip().lower()
     language = language if i18n.valid(language) else ""
     email = normalize_email(email)
-    err = (_username_problem(db, username) or accounts.email_problem(db, email)
+    err = (accounts.username_problem(db, username, admin=bool(is_admin)) or accounts.email_problem(db, email)
            or password_problem(password, username))
     if err:
         return render(request, "user_form.html", {"u": None, "groups": _groups(db), "error": err,
@@ -196,9 +188,7 @@ def user_create(request: Request, bg: BackgroundTasks, username: str = Form(...,
              group_id=_opt_fk(db, Group, group_id), language=language)
     db.add(u)
     db.flush()
-    mail = accounts.verification_mail(db, u, client_ip(request)) if get_settings().mail_configured else None
-    if mail:
-        bg.add_task(send_quietly, *mail)
+    mail = accounts.queue_verification(db, bg, u, client_ip(request))
     audit(db, request, _me(request), "user_create", f"{username} admin={bool(is_admin)} email={email}")
     db.commit()
     return redirect(f"/admin/users/{u.id}?m=" + ("verify_sent" if mail else "created_nomail"))
@@ -231,11 +221,9 @@ def user_save(request: Request, bg: BackgroundTasks, uid: int, display_name: str
         if err:
             return render(request, "user_form.html", {"u": u, "groups": _groups(db), "error": err}, 400)
     mail = None
-    if accounts.set_email(u, email) and get_settings().mail_configured:
+    if accounts.set_email(u, email):
         db.flush()
-        mail = accounts.verification_mail(db, u, client_ip(request))
-        if mail:
-            bg.add_task(send_quietly, *mail)
+        mail = accounts.queue_verification(db, bg, u, client_ip(request))
     u.display_name, u.note = display_name.strip(), note.strip()
     u.language = language if i18n.valid(language) else ""
     u.group_id = _opt_fk(db, Group, group_id)
@@ -244,7 +232,7 @@ def user_save(request: Request, bg: BackgroundTasks, uid: int, display_name: str
     if (was_active and not u.active) or was_admin != u.is_admin:
         db.query(AdminSession).filter(AdminSession.user_id == u.id).delete()
     if was_active and not u.active:
-        _revoke_all(db, u.id)
+        accounts.revoke_client_tokens(db, u.id)
     audit(db, request, me, "user_edit", f"{u.username} admin={u.is_admin} active={u.active}")
     db.commit()
     return redirect(f"/admin/users/{uid}?m=" + ("verify_sent" if mail else "saved"))
@@ -255,10 +243,9 @@ def user_send_verification(request: Request, bg: BackgroundTasks, uid: int, db: 
     u = db.get(User, uid) or _404()
     if not get_settings().mail_configured:
         return redirect(f"/admin/users/{uid}?m=nomail")
-    mail = accounts.verification_mail(db, u, client_ip(request))
+    mail = accounts.queue_verification(db, bg, u, client_ip(request))
     if not mail:
         return redirect(f"/admin/users/{uid}?m=verify_limit")
-    bg.add_task(send_quietly, *mail)
     audit(db, request, _me(request), "user_send_verification", f"{u.username} -> {mail[0]}")
     db.commit()
     return redirect(f"/admin/users/{uid}?m=verify_sent")
@@ -271,14 +258,10 @@ def user_password(request: Request, uid: int, password: str = Form(..., max_leng
     err = password_problem(password, u.username)
     if err:
         return render(request, "user_form.html", {"u": u, "groups": _groups(db), "error": err}, 400)
-    u.password_hash = hash_password(password)
-    u.password_changed_at = utcnow()
-    u.must_change_password = bool(must_change) and u.id != _me(request).id
-    u.locked_until, u.failed_count = None, 0
-    u.client_locked_until, u.client_failed_count = None, 0
-    _revoke_all(db, u.id)
-    if u.id != _me(request).id:
-        db.query(AdminSession).filter(AdminSession.user_id == u.id).delete()
+    is_me = u.id == _me(request).id
+    accounts.set_password(db, u, password, keep_session_id=request.state.admin.id if is_me else None,
+                          unlock_user=True)
+    u.must_change_password = bool(must_change) and not is_me
     audit(db, request, _me(request), "user_password", u.username)
     db.commit()
     return redirect(f"/admin/users/{uid}?m=pwd")
@@ -398,7 +381,7 @@ def audit_list(request: Request, kind: str, q: str = "", db: Session = Depends(g
     stmt = select(model)
     me = _me(request)
     if not me.is_admin:
-        stmt = _conn_filter(stmt, model, visible_rd_ids(db, me))
+        stmt = _conn_filter(stmt, model, visible_ids_stmt(me))
     if q:
         stmt = stmt.where(model.rd_id.like(f"%{q}%"))
     rows = db.scalars(stmt.order_by(model.id.desc()).offset((p - 1) * PAGE).limit(PAGE + 1)).all()
@@ -413,22 +396,21 @@ def admin_log(request: Request, db: Session = Depends(get_db)):
     logs_q, att_q = select(AdminLog), select(LoginAttempt)
     if not me.is_admin:  # only their own actions and the attempts made with their own username
         logs_q, att_q = logs_q.where(AdminLog.user_id == me.id), att_q.where(LoginAttempt.username == me.username)
-    logs = db.scalars(logs_q.order_by(AdminLog.id.desc()).offset((p - 1) * PAGE).limit(PAGE)).all()
+    logs = db.scalars(logs_q.order_by(AdminLog.id.desc()).offset((p - 1) * PAGE).limit(PAGE + 1)).all()
     attempts = db.scalars(att_q.order_by(LoginAttempt.id.desc()).limit(100)).all()
-    return render(request, "log.html", {"logs": logs, "attempts": attempts, "p": p})
+    return render(request, "log.html", {"logs": logs[:PAGE], "more": len(logs) > PAGE, "attempts": attempts, "p": p})
 
 
 # ---------------------------------------------------------------- client / account
 
 @router.get("/client", dependencies=ADMIN)
 def client_page(request: Request, db: Session = Depends(get_db)):
-    s = get_settings()
+    cfg = client_config.server_config()   # reads the hbbs key file once
     return render(request, "client.html", {
         "public_link": client_config.public_url(),
         "download_enabled": client_config.download_enabled(db),
         "otp": client_config.current_otp(db),
-        "cfg": client_config.server_config(), "config_string": client_config.config_string(),
-        "key_ok": bool(s.read_public_key()),
+        "cfg": cfg, "config_string": client_config.encode(cfg), "key_ok": bool(cfg["key"]),
     })
 
 
@@ -458,7 +440,7 @@ def password_change_form(request: Request):
 @router.post("/password-change")
 def password_change(request: Request, password: str = Form(..., max_length=256),
                     password2: str = Form(..., max_length=256), db: Session = Depends(get_db)):
-    me = db.get(User, _me(request).id)
+    me = _me(request)
     if not me.must_change_password:
         return redirect("/admin/")
     err = password_problem(password, me.username)
@@ -468,12 +450,8 @@ def password_change(request: Request, password: str = Form(..., max_length=256),
         err = "The new password has to be different from the current one."
     if err:
         return render(request, "password_change.html", {"error": err}, 400)
-    me.password_hash = hash_password(password)
-    me.password_changed_at = utcnow()
+    accounts.set_password(db, me, password, keep_session_id=request.state.admin.id)
     me.must_change_password = False
-    _revoke_all(db, me.id)
-    db.query(AdminSession).filter(AdminSession.user_id == me.id,
-                                  AdminSession.id != request.state.admin.id).delete()
     audit(db, request, me, "first_password")
     db.commit()
     return redirect("/admin/?m=pwd")
@@ -495,7 +473,7 @@ def _account_ctx(request: Request, db: Session, **extra) -> dict:
 @router.post("/account/email")
 def account_email(request: Request, bg: BackgroundTasks, email: str = Form("", max_length=255),
                   current: str = Form("", max_length=256), db: Session = Depends(get_db)):
-    me = db.get(User, _me(request).id)
+    me = _me(request)
     if not verify_password(me, current):
         return render(request, "account.html", _account_ctx(request, db, error="The current password is wrong."), 400)
     email = normalize_email(email)
@@ -509,9 +487,7 @@ def account_email(request: Request, bg: BackgroundTasks, email: str = Form("", m
         db.commit()
         return redirect("/admin/account?m=nomail")
     db.flush()
-    mail = accounts.verification_mail(db, me, client_ip(request))
-    if mail:
-        bg.add_task(send_quietly, *mail)
+    mail = accounts.queue_verification(db, bg, me, client_ip(request))
     audit(db, request, me, "own_email", email)
     db.commit()
     return redirect("/admin/account?m=" + ("verify_sent" if mail else "verify_limit"))
@@ -519,37 +495,25 @@ def account_email(request: Request, bg: BackgroundTasks, email: str = Form("", m
 
 @router.post("/account/language")
 def account_language(request: Request, language: str = Form("", max_length=8), db: Session = Depends(get_db)):
-    me = db.get(User, _me(request).id)
+    me = _me(request)
     me.language = language if i18n.valid(language) else ""
     db.commit()
-    resp = redirect("/admin/account?m=lang")
-    if me.language:
-        s = get_settings()
-        resp.set_cookie(i18n.COOKIE, me.language, max_age=365 * 86400, path="/", secure=s.cookie_secure,
-                        httponly=True, samesite="lax")
-    else:
-        resp.delete_cookie(i18n.COOKIE, path="/")
-    return resp
+    return set_lang_cookie(redirect("/admin/account?m=lang"), me.language)
 
 
 @router.post("/account/password")
 def account_password(request: Request, current: str = Form(..., max_length=256),
                      password: str = Form(..., max_length=256), code: str = Form("", max_length=12),
                      db: Session = Depends(get_db)):
-    me = db.get(User, _me(request).id)
+    me = _me(request)
     step = check_totp(me.totp_secret or "", code, me.totp_last_step)
     if not verify_password(me, current) or step is None:
         return render(request, "account.html", _account_ctx(request, db, error="The current password or the 2FA code is wrong."), 400)
     err = password_problem(password, me.username)
     if err:
         return render(request, "account.html", _account_ctx(request, db, error=err), 400)
-    me.password_hash = hash_password(password)
-    me.password_changed_at = utcnow()
+    accounts.set_password(db, me, password, keep_session_id=request.state.admin.id)
     me.totp_last_step = step
-    _revoke_all(db, me.id)
-    # closes all other admin sessions
-    db.query(AdminSession).filter(AdminSession.user_id == me.id,
-                                  AdminSession.id != request.state.admin.id).delete()
     audit(db, request, me, "own_password")
     db.commit()
     return redirect("/admin/account?m=pwd")
@@ -572,16 +536,4 @@ def _opt_fk(db: Session, model, raw: str):
         return None
     return v if db.get(model, v) else None
 
-
-def _username_problem(db: Session, username: str) -> str | None:
-    import re
-    if not re.fullmatch(r"[a-z0-9][a-z0-9._-]{1,63}", username):
-        return "That username isn't valid: use lowercase letters, numbers, dots and dashes (2-64 characters)."
-    if db.scalar(select(User).where(User.username == username)):
-        return "That username is already taken."
-    return None
-
-
-def _revoke_all(db: Session, uid: int) -> None:
-    db.query(ClientToken).filter(ClientToken.user_id == uid).update({"revoked": True})
 

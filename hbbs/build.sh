@@ -14,7 +14,7 @@ IMAGE=${IMAGE:-rustfox-hbbs}
 current=$(tr -d ' \n' < UPSTREAM_VERSION)
 
 latest_release() {
-  curl -fsSL https://api.github.com/repos/rustdesk/rustdesk-server/releases/latest \
+  curl -fsSL "https://api.github.com/repos/${REPO#https://github.com/}/releases/latest" \
     | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -n 1
 }
 

@@ -6,16 +6,16 @@
 {% for g, n in rows %}
 <tr><td colspan="2">
   <form method="post" action="/admin/groups/{{ g.id }}" class="row">
-    <input type="hidden" name="csrf" value="{{ csrf }}">
+    {{ csrf_field() }}
     <input name="name" value="{{ g.name }}" maxlength="64" required> <input name="note" value="{{ g.note }}" maxlength="255">
     <button class="small">{{ _("Save") }}</button>
   </form></td>
   <td>{{ n }}</td>
-  <td><form method="post" action="/admin/groups/{{ g.id }}/delete"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="small danger">{{ _("Delete") }}</button></form></td></tr>
+  <td><form method="post" action="/admin/groups/{{ g.id }}/delete">{{ csrf_field() }}<button class="small danger">{{ _("Delete") }}</button></form></td></tr>
 {% endfor %}
 </table>
 <form method="post" action="/admin/groups/new" class="card row">
-  <input type="hidden" name="csrf" value="{{ csrf }}">
+  {{ csrf_field() }}
   <input name="name" placeholder="{{ _("New group name") }}" maxlength="64" required> <input name="note" placeholder="{{ _("Note") }}" maxlength="255">
   <button class="primary">{{ _("Create group") }}</button>
 </form>

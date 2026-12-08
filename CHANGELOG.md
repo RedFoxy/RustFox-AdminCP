@@ -3,6 +3,10 @@
 Versions use the `YYYY.M.N` format: year, month and the release number within that month
 (e.g. `2026.12.1`, `2026.12.2`, then `2027.1.1`). To make a new release: `scripts/bump-version.sh "description"`.
 
+## 2026.12.8 (2026-12-08)
+
+- Code review clean-up. Fixes: the device list is sorted by last seen again; two Turnstile key errors and the address book assignment labels are translated; create-admin from the shell checks the username like the panel does (3 to 64 characters, guessable names like admin or root refused for administrators); the Log pager no longer depends on a hard-coded page size; audit details are in English. Faster: visibility checks no longer load every device, address book permissions and imports use far fewer queries, panel pages write the session at most once a minute, indexes fixed (new ones are added and unused ones dropped on start), the old Italian connection log conversion runs only once. Duplicated code merged (password changes, public form checks, confirmation emails, template macros), unused code and four unneeded Python packages removed.
+
 ## 2026.12.7 (2026-12-08)
 
 - README: a warning at the top and a detailed section about RustDesk clients signed in to an account, which can't connect to anyone with the stock open-source hbbs ("Failed to secure tcp: deadline has elapsed"). It explains what you see, why it happens and the two ways to fix it: RustDesk Server Pro (paid) or the patched hbbs container in hbbs/.

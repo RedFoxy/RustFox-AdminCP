@@ -1,10 +1,8 @@
 import json
 
 from app.models import AbBook, AbPeer, AbRule, AddressBook, Group, User
-from conftest import USER_PW, admin_login, get_csrf, make_user
+from conftest import DEV, USER_PW, admin_login, get_csrf, make_user
 from test_api import auth, login
-
-DEV = {"id": "123456789", "uuid": "dXVpZA=="}
 
 
 def tok(client, db, username, **kw):

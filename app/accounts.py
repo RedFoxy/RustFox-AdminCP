@@ -5,6 +5,7 @@ the '#' (fragment): the browser doesn't send them to the server when loading the
 in nginx or server logs, nor in the Referer header. Emails are written in the recipient's language."""
 from __future__ import annotations
 
+import re
 from datetime import timedelta
 
 from sqlalchemy import func, or_, select
@@ -12,9 +13,9 @@ from sqlalchemy import func, or_, select
 from . import i18n
 from .config import get_settings
 from .db import utcnow
-from .mailer import normalize_email, valid_email
-from .models import EmailToken, User
-from .security import new_token, token_hash
+from .mailer import normalize_email, send_quietly, valid_email
+from .models import AdminSession, ClientToken, EmailToken, User
+from .security import hash_password, new_token, token_hash
 
 VERIFY_TTL = timedelta(hours=48)
 RESET_TTL = timedelta(minutes=30)
@@ -22,6 +23,49 @@ MAX_MAILS_PER_HOUR = {"verify": 5, "reset": 3}
 VERIFY_PATH = "/account/verify-email"
 RESET_PATH = "/account/reset-password"
 FORGOT_PATH = "/account/forgot-password"
+
+USERNAME_RE = re.compile(r"[a-z0-9][a-z0-9._-]{2,63}")
+# names that intruders try first: not allowed for administrators
+GUESSABLE = {"admin", "administrator", "amministratore", "root", "rustdesk", "rustfox", "user", "utente",
+             "test", "guest", "support", "supporto", "operator", "manager", "superuser", "sysadmin", "webmaster"}
+
+
+def username_problem(db, name: str, admin: bool = False) -> str | None:
+    """Same rules for the panel, the installer and the shell. db=None skips the "already taken" check."""
+    if not USERNAME_RE.fullmatch(name or ""):
+        return i18n.N_("That username isn't valid: use 3 to 64 lowercase letters, numbers, dots, dashes "
+                       "and underscores.")
+    if admin and name in GUESSABLE:
+        return i18n.N_("That username is too easy to guess for an administrator: pick a less obvious one.")
+    if db is not None and db.scalar(select(User.id).where(User.username == name)):
+        return i18n.N_("That username is already taken.")
+    return None
+
+
+# ---------------------------------------------------------------- password changes
+
+def revoke_client_tokens(db, user_id: int) -> None:
+    db.query(ClientToken).filter(ClientToken.user_id == user_id).update({"revoked": True})
+
+
+def unlock(user: User) -> None:
+    user.failed_count, user.locked_until = 0, None
+    user.client_failed_count, user.client_locked_until = 0, None
+
+
+def set_password(db, user: User, password: str, keep_session_id: int | None = None,
+                 unlock_user: bool = False) -> None:
+    """New password: signs the user out of every RustDesk client and of every panel session except
+    keep_session_id (the one making the change, when it's the user themselves)."""
+    user.password_hash = hash_password(password)
+    user.password_changed_at = utcnow()
+    if unlock_user:
+        unlock(user)
+    revoke_client_tokens(db, user.id)
+    q = db.query(AdminSession).filter(AdminSession.user_id == user.id)
+    if keep_session_id is not None:
+        q = q.filter(AdminSession.id != keep_session_id)
+    q.delete()
 
 
 def can_use_account(u: User) -> bool:
@@ -51,13 +95,18 @@ def _issue(db, user: User, purpose: str, email: str, ip: str) -> str | None:
     if _recent_count(db, user, purpose) >= MAX_MAILS_PER_HOUR[purpose]:
         return None
     now = utcnow()
-    db.query(EmailToken).filter(EmailToken.user_id == user.id, EmailToken.purpose == purpose,
-                                EmailToken.used_at.is_(None)).update({"used_at": now})
+    invalidate_tokens(db, user.id, purpose)
     tok = new_token()
     ttl = VERIFY_TTL if purpose == "verify" else RESET_TTL
     db.add(EmailToken(token_hash=token_hash(tok), user_id=user.id, purpose=purpose, email=email, ip=ip[:64],
                       created_at=now, expires_at=now + ttl))
     return tok
+
+
+def invalidate_tokens(db, user_id: int, purpose: str) -> None:
+    """The user's unused links for this purpose stop working."""
+    db.query(EmailToken).filter(EmailToken.user_id == user_id, EmailToken.purpose == purpose,
+                                EmailToken.used_at.is_(None)).update({"used_at": utcnow()})
 
 
 def valid_token(db, raw: str, purpose: str) -> EmailToken | None:
@@ -104,6 +153,22 @@ def verification_mail(db, user: User, ip: str = "") -> tuple[str, str, str, str]
         + _("If you weren't expecting this email, you can simply ignore it."),
     ]) + "\n"
     return email, _("Please confirm your email address"), body, lang
+
+
+def send_later(bg, mail: tuple | None) -> None:
+    """Sends an email built by the functions here after the response (errors only go to the log)."""
+    if mail:
+        bg.add_task(send_quietly, *mail)
+
+
+def queue_verification(db, bg, user: User, ip: str):
+    """Sends the confirmation email in the background if outgoing email is set up.
+    Returns the email, or None if it wasn't sent (no email set up, nothing to confirm, hourly limit)."""
+    if not get_settings().mail_configured:
+        return None
+    mail = verification_mail(db, user, ip)
+    send_later(bg, mail)
+    return mail
 
 
 def confirm_email(db, t: EmailToken) -> User | None:

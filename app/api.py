@@ -1,6 +1,7 @@
 """API compatible with the RustDesk 1.5.x client (see docs/rustdesk-api-protocol.md)."""
 from __future__ import annotations
 
+import functools
 import json
 import logging
 import re
@@ -9,8 +10,8 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
-from sqlalchemy import func, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session, selectinload
 
 from . import accounts, i18n
 from .i18n import N_
@@ -25,7 +26,7 @@ from .security import (
     check_totp, ip_blocked, ip_key, maybe_rehash, new_token, record_attempt, register_failure,
     register_success, token_hash, user_locked, verify_password,
 )
-from .visibility import visible_devices_stmt, visible_rd_ids
+from .visibility import can_see_rd_id, visible_devices_stmt
 from .web import client_ip
 
 log = logging.getLogger(__name__)
@@ -39,7 +40,6 @@ MAX_AUDIT_PER_DEVICE_HOUR = 300   # files + alarms + connections; anything beyon
 PENDING_LOGIN_TTL = timedelta(minutes=5)
 ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
-CONN_TYPES = {0: "desktop", 1: "file", 2: "port forward", 3: "camera", 4: "terminal"}
 PRIMARY_AUTH = {1: N_("accepted"), 2: N_("temporary password"), 3: N_("permanent password"), 4: N_("switch sides")}
 TWO_FACTOR = {1: "TOTP", 2: N_("trusted device")}
 CONN_ACTIONS = (N_("new"), N_("authorized"), N_("closed"), N_("rejected/cancelled"))  # shown in the panel, translated
@@ -330,7 +330,7 @@ def _over_quota(db: Session, model, rd_id: str) -> bool:
     return (n or 0) >= MAX_AUDIT_PER_DEVICE_HOUR
 
 
-def _dup(db: Session, model, nonce: str) -> bool:
+def _dup(db: Session, nonce: str) -> bool:
     """True if the nonce has already been seen; otherwise records it."""
     if not nonce:
         return False
@@ -361,7 +361,7 @@ async def audit_conn(request: Request, db: Session = Depends(get_db)):
     if not _known_device(db, body):
         return empty_ok()
     nonce = s_(body.get("nonce"), 64)
-    if _dup(db, AuditConn, nonce):
+    if _dup(db, nonce):
         return empty_ok()
     conn_id = i_(body.get("conn_id"))
     session_id = s_(body.get("session_id"), 64)
@@ -402,7 +402,7 @@ async def audit_file(request: Request, db: Session = Depends(get_db)):
     if not isinstance(body, dict) or not _known_device(db, body):
         return empty_ok()
     nonce = s_(body.get("nonce"), 64)
-    if not _over_quota(db, AuditFile, body["id"]) and not _dup(db, AuditFile, nonce):
+    if not _over_quota(db, AuditFile, body["id"]) and not _dup(db, nonce):
         db.add(AuditFile(rd_id=body["id"], peer_id=s_(body.get("peer_id"), 64), path=s_(body.get("path"), 2000),
                          is_file=bool(body.get("is_file")), direction=i_(body.get("type")),
                          info=s_(body.get("info"), 4000), nonce=nonce, raw=json.dumps(body)[:8000]))
@@ -416,7 +416,7 @@ async def audit_alarm(request: Request, db: Session = Depends(get_db)):
     if not isinstance(body, dict) or not _known_device(db, body):
         return empty_ok()
     nonce = s_(body.get("nonce"), 64)
-    if not _over_quota(db, AuditAlarm, body["id"]) and not _dup(db, AuditAlarm, nonce):
+    if not _over_quota(db, AuditAlarm, body["id"]) and not _dup(db, nonce):
         db.add(AuditAlarm(rd_id=body["id"], alarm_type=i_(body.get("typ")), info=s_(body.get("info"), 4000),
                           nonce=nonce, raw=json.dumps(body)[:8000]))
         db.commit()
@@ -426,7 +426,7 @@ async def audit_alarm(request: Request, db: Session = Depends(get_db)):
 @router.get("/audit/conn/active")
 def audit_conn_active(request: Request, id: str = "", session_id: str = "",
                       auth=Depends(require_user), db: Session = Depends(get_db)):
-    if not session_id or session_id == "0" or id[:64] not in _visible_rd_ids(db, auth[0]):
+    if not session_id or session_id == "0" or not can_see_rd_id(db, auth[0], id[:64]):
         return JSONResponse("")
     row = db.scalar(select(AuditConn).where(AuditConn.rd_id == id[:64], AuditConn.session_id == session_id[:64])
                     .order_by(AuditConn.id.desc()))
@@ -439,7 +439,7 @@ async def audit_note(request: Request, auth=Depends(require_user), db: Session =
     if not isinstance(body, dict):
         return err("Invalid request")
     row = db.get(AuditConn, i_(body.get("guid"), -1))
-    if row and row.rd_id in _visible_rd_ids(db, auth[0]):
+    if row and can_see_rd_id(db, auth[0], row.rd_id):
         row.note = s_(body.get("note"), 512)
         db.commit()
     return empty_ok()
@@ -485,14 +485,11 @@ def users(request: Request, auth=Depends(require_user), db: Session = Depends(ge
     return _paginate(request, rows)
 
 
-_visible_devices_stmt = visible_devices_stmt
-_visible_rd_ids = visible_rd_ids
-
-
 @router.get("/peers")
 def peers(request: Request, auth=Depends(require_user), db: Session = Depends(get_db)):
     rows = []
-    for d in db.scalars(_visible_devices_stmt(auth[0])):
+    for d in db.scalars(visible_devices_stmt(auth[0]).order_by(Device.rd_id)
+                        .options(selectinload(Device.user).selectinload(User.group), selectinload(Device.group))):
         g = _device_group(d)
         rows.append({
             "id": d.rd_id, "status": 1, "user": d.user.username if d.user else "",
@@ -508,10 +505,6 @@ def peers(request: Request, auth=Depends(require_user), db: Session = Depends(ge
 # "Shared" mode: personal address book + shared address books assigned from the panel.
 # The legacy endpoints (/api/ab, /api/ab/get) remain for old clients and work on the personal one.
 
-def _ab_err(e: ab.AbError) -> JSONResponse:
-    return err(e, e.status)
-
-
 async def _ab_body(request: Request, kind: type):
     body = await body_json(request)
     if not isinstance(body, kind):
@@ -521,8 +514,6 @@ async def _ab_body(request: Request, kind: type):
 
 def _ab_action(fn):
     """Address book actions answer 200 with an EMPTY body on success, otherwise {"error"}."""
-    import functools
-
     @functools.wraps(fn)
     async def wrapper(*args, **kwargs):
         db = kwargs["db"]
@@ -530,7 +521,7 @@ def _ab_action(fn):
             await fn(*args, **kwargs)
         except ab.AbError as e:
             db.rollback()
-            return _ab_err(e)
+            return err(e, e.status)
         db.commit()
         return empty_ok()
     return wrapper
@@ -556,21 +547,14 @@ def ab_shared_profiles(request: Request, auth=Depends(require_user), db: Session
 
 @router.post("/ab/peers")
 def ab_peers(request: Request, auth=Depends(require_user), db: Session = Depends(get_db)):
-    try:
-        book = ab.book_for(db, auth[0], request.query_params.get("ab", ""), ab.READ)
-    except ab.AbError as e:
-        return _ab_err(e)
+    book = ab.book_for(db, auth[0], request.query_params.get("ab", ""), ab.READ)
     peers = db.scalars(select(AbPeer).where(AbPeer.book_id == book.id).order_by(AbPeer.rd_id)).all()
     return _paginate(request, [ab.peer_json(book, p) for p in peers])
 
 
 @router.post("/ab/tags/{guid}")
 def ab_tags(guid: str, auth=Depends(require_user), db: Session = Depends(get_db)):
-    try:
-        book = ab.book_for(db, auth[0], guid, ab.READ)
-    except ab.AbError as e:
-        return _ab_err(e)
-    return ab.tags_json(db, book)
+    return ab.tags_json(db, ab.book_for(db, auth[0], guid, ab.READ))
 
 
 @router.post("/ab/peer/add/{guid}")

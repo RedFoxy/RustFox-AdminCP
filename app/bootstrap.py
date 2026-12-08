@@ -7,28 +7,16 @@ from __future__ import annotations
 
 import logging
 import os
-import re
 import secrets
 
 from sqlalchemy import func, select
 
+from .accounts import username_problem
 from .mailer import normalize_email, valid_email
 from .models import User
 from .security import hash_password
 
 log = logging.getLogger("rustfox.install")
-USERNAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{2,63}$")
-# names that intruders try first
-GUESSABLE = {"admin", "administrator", "amministratore", "root", "rustdesk", "rustfox", "user", "utente",
-             "test", "guest", "support", "supporto", "operator", "manager", "superuser", "sysadmin", "webmaster"}
-
-
-def username_problem(name: str) -> str | None:
-    if not USERNAME_RE.match(name):
-        return "3-64 characters: lowercase letters, numbers, dot, dash, underscore"
-    if name in GUESSABLE:
-        return "too easy to guess"
-    return None
 
 
 def ensure_first_admin(db) -> str | None:
@@ -36,10 +24,10 @@ def ensure_first_admin(db) -> str | None:
     if db.scalar(select(func.count()).select_from(User)):
         return None
     username = os.environ.get("FIRST_ADMIN_USERNAME", "").strip().lower()
-    if username_problem(username):
+    problem = username_problem(None, username, admin=True)
+    if problem:
         if username:
-            log.warning("FIRST_ADMIN_USERNAME=%r not accepted (%s): using a random name",
-                        username, username_problem(username))
+            log.warning("FIRST_ADMIN_USERNAME=%r not accepted (%s): using a random name", username, problem)
         username = "adm-" + secrets.token_hex(4)
     email = normalize_email(os.environ.get("FIRST_ADMIN_EMAIL", ""))
     if email and not valid_email(email):

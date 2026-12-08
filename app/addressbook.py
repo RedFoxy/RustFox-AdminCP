@@ -15,7 +15,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from .db import utcnow
-from .i18n import Text
+from .i18n import UserError
 from .models import AbBook, AbPeer, AbRule, AbTag, AddressBook, User
 
 READ, WRITE, FULL = 1, 2, 3
@@ -28,11 +28,12 @@ PEER_ID_RE = re.compile(r"^[A-Za-z0-9._:@\[\]-]{1,128}$")  # ID, IP, host name, 
 DEFAULT_COLOR = 0xFF0B6BCB
 
 
-class AbError(Exception):
+class AbError(UserError):
+    """An address book error, with the HTTP status the client API answers with."""
+
     def __init__(self, msg: str, status: int = 400, **kw):
-        self.text = Text(msg, **kw)
-        super().__init__(str(self.text))
-        self.msg, self.status = str(self.text), status
+        super().__init__(msg, **kw)
+        self.status = status
 
 
 def _s(v: Any, n: int) -> str:
@@ -106,13 +107,17 @@ def user_rule(db: Session, user: User, book: AbBook) -> int:
 
 
 def shared_books_for(db: Session, user: User) -> list[tuple[AbBook, int]]:
-    books = db.scalars(select(AbBook).where(AbBook.personal.is_(False)).order_by(AbBook.name)).all()
-    out = []
-    for b in books:
-        r = user_rule(db, user, b)
-        if r:
-            out.append((b, r))
-    return out
+    """The shared address books the user can see, with their access level (one query)."""
+    shared = select(AbBook).where(AbBook.personal.is_(False)).order_by(AbBook.name)
+    if user.is_admin:
+        return [(b, FULL) for b in db.scalars(shared)]
+    conds = [AbRule.user_id == user.id]
+    if user.group_id:
+        conds.append(AbRule.group_id == user.group_id)
+    best = (select(AbRule.book_id, func.max(AbRule.rule).label("rule")).where(or_(*conds))
+            .group_by(AbRule.book_id).subquery())
+    return [(b, r) for b, r in db.execute(shared.add_columns(best.c.rule).join(best, best.c.book_id == AbBook.id))
+            if r]
 
 
 def book_for(db: Session, user: User, guid: str, need: int) -> AbBook:
@@ -177,7 +182,8 @@ _FIELDS = {
 }
 
 
-def apply_peer_fields(db: Session, book: AbBook, p: AbPeer, data: dict) -> None:
+def apply_peer_fields(db: Session, book: AbBook, p: AbPeer, data: dict, allowed: set[str] | None = None) -> None:
+    """allowed: the book's tag names, when the caller already has them."""
     for key, (col, n) in _FIELDS.items():
         if key not in data:
             continue
@@ -185,7 +191,8 @@ def apply_peer_fields(db: Session, book: AbBook, p: AbPeer, data: dict) -> None:
             continue
         setattr(p, col, _s(data[key], n))
     if "tags" in data:
-        p.tags = json.dumps(_clean_tags(data["tags"], tag_names(db, book)), ensure_ascii=False)
+        allowed = tag_names(db, book) if allowed is None else allowed
+        p.tags = json.dumps(_clean_tags(data["tags"], allowed), ensure_ascii=False)
     if "forceAlwaysRelay" in data:
         v = data["forceAlwaysRelay"]
         p.force_relay = v is True or str(v).lower() == "true"
@@ -196,14 +203,17 @@ def get_peer(db: Session, book: AbBook, rd_id: str) -> AbPeer | None:
     return db.scalar(select(AbPeer).where(AbPeer.book_id == book.id, AbPeer.rd_id == rd_id))
 
 
+def peer_count(db: Session, book: AbBook) -> int:
+    return db.scalar(select(func.count()).select_from(AbPeer).where(AbPeer.book_id == book.id)) or 0
+
+
 def add_peer(db: Session, book: AbBook, data: dict) -> AbPeer:
     rd_id = data.get("id")
     if not valid_peer_id(rd_id):
         raise AbError("Invalid ID")
     p = get_peer(db, book, rd_id)
     if not p:
-        count = db.scalar(select(func.count()).select_from(AbPeer).where(AbPeer.book_id == book.id))
-        if count >= MAX_PEERS_PER_BOOK:
+        if peer_count(db, book) >= MAX_PEERS_PER_BOOK:
             raise AbError("This address book already has {n} contacts", n=MAX_PEERS_PER_BOOK)
         p = AbPeer(book_id=book.id, rd_id=rd_id)
         db.add(p)
@@ -300,7 +310,7 @@ def import_legacy(db: Session, book: AbBook, data: str) -> None:
     """Replaces the address book's contents with the 'legacy' document {tags, peers, tag_colors}."""
     doc = json.loads(data) if data else {}
     if not isinstance(doc, dict):
-        raise ValueError("documento non valido")
+        raise ValueError("not a JSON object")
     colors = doc.get("tag_colors") or {}
     if isinstance(colors, str):
         colors = json.loads(colors or "{}")
@@ -323,7 +333,7 @@ def import_legacy(db: Session, book: AbBook, data: str) -> None:
         seen.add(raw["id"])
         p = AbPeer(book_id=book.id, rd_id=raw["id"])
         db.add(p)
-        apply_peer_fields(db, book, p, raw)
+        apply_peer_fields(db, book, p, raw, set(names))
     touch(book)
 
 

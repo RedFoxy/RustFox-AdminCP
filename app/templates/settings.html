@@ -1,15 +1,16 @@
 {% extends "base.html" %}
+{% from "_macros.html" import turnstile_script, turnstile_widget with context %}
 {% block title %}{{ _("Settings") }} · RustFox AdminCP{% endblock %}
-{% block head %}{% if pending %}<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>{% endif %}{% endblock %}
+{% block head %}{% if pending %}{{ turnstile_script() }}{% endif %}{% endblock %}
 {% block content %}
 <h1>{{ _("Settings") }}</h1>
 <p class="muted">{{ _("Anything you change here takes priority over the .env file, and \"reset\" goes back to the .env value. Changes apply right away.") }}
 {{ _("In an emergency, from the shell:") }} <code>docker compose exec api python -m app.cli reset-settings</code></p>
 
 <form method="post" class="card">
-  <input type="hidden" name="csrf" value="{{ csrf }}">
+  {{ csrf_field() }}
   {% for group, items in groups.items() %}
-  <h3 {% if group == "Outgoing email" %}id="mail"{% endif %}>{{ _(group) }}</h3>
+  <h3 {% if group == mail_group %}id="mail"{% endif %}>{{ _(group) }}</h3>
   <table class="settings">
   {% for it in items %}{% set f = it.f %}
   <tr><td><label for="f-{{ f.name }}">{{ _(f.label) }}</label>{% if f.help %}<div class="muted small">{{ _(f.help) }}</div>{% endif %}</td>
@@ -22,7 +23,7 @@
     <label class="check"><input type="checkbox" name="reset" value="{{ f.name }}"> {{ _("reset") }}</label>{% else %}{{ _("from .env") }}{% endif %}</td></tr>
   {% endfor %}
   </table>
-  {% if group == "Outgoing email" %}
+  {% if group == mail_group %}
   <p class="row mail-test"><button formaction="/admin/settings/mail-test" formnovalidate>{{ _("Send test email") }}</button>
     <span class="muted small">{% if me.email %}{{ _("Uses the values above, even before you save them, and sends a message to {email}.", email=me.email) }}{% else %}{{ _("Set an email address in your account first.") }}{% endif %}</span></p>
   {% endif %}
@@ -37,12 +38,12 @@
   <p>{% if gmail_token %}<span class="pill on">{{ _("token uploaded") }}</span>{% else %}<span class="pill off">{{ _("no token") }}</span>{% endif %}
   {% if mail_transport == "gmail" %}<span class="pill">{{ _("Gmail is the active method") }}</span>{% endif %}</p>
   <form method="post" action="/admin/settings/gmail-token" enctype="multipart/form-data">
-    <input type="hidden" name="csrf" value="{{ csrf }}">
+    {{ csrf_field() }}
     <label>token.json <input type="file" name="token" accept=".json,application/json" required></label>
     <button>{{ _("Upload token") }}</button>
   </form>
   {% if gmail_token %}
-  <form method="post" action="/admin/settings/gmail-token/delete" class="danger-zone"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="small danger">{{ _("Remove token") }}</button></form>
+  <form method="post" action="/admin/settings/gmail-token/delete" class="danger-zone">{{ csrf_field() }}<button class="small danger">{{ _("Remove token") }}</button></form>
   {% endif %}
 </div>
 
@@ -57,21 +58,21 @@
   {% if pending %}
   <div class="banner warn">{{ _("New keys on trial (Site Key {key}). Complete the check below: if it passes, the keys are switched on; if not, the current ones stay and nobody gets locked out.", key=pending_site_key) }}</div>
   <form method="post" action="/admin/settings/turnstile/confirm">
-    <input type="hidden" name="csrf" value="{{ csrf }}">
-    <div class="cf-turnstile" data-sitekey="{{ pending_site_key }}" data-action="{{ action }}" data-theme="auto" data-language="{{ lang }}"></div>
+    {{ csrf_field() }}
+    {{ turnstile_widget(pending_site_key, action, lang) }}
     <button class="primary">{{ _("Switch to the new keys") }}</button>
   </form>
-  <form method="post" action="/admin/settings/turnstile/cancel"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="small">{{ _("Cancel") }}</button></form>
+  <form method="post" action="/admin/settings/turnstile/cancel">{{ csrf_field() }}<button class="small">{{ _("Cancel") }}</button></form>
   {% else %}
   <form method="post" action="/admin/settings/turnstile">
-    <input type="hidden" name="csrf" value="{{ csrf }}">
+    {{ csrf_field() }}
     <p class="muted">{{ _("dash.cloudflare.com → Turnstile → a widget for {url}. The keys are checked with Cloudflare and only switched on after a successful test.", url=public_url) }}</p>
     <label>Site Key <input name="site_key" required maxlength="200" autocomplete="off" placeholder="0x4AAAA…"></label>
     <label>Secret Key <input name="secret_key" type="password" required maxlength="300" autocomplete="new-password"></label>
     <button>{{ _("Try new keys") }}</button>
   </form>
   {% if ts_source == "panel" %}
-  <form method="post" action="/admin/settings/turnstile/reset" class="danger-zone"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="small danger">{{ _("Go back to the .env keys") }}</button></form>
+  <form method="post" action="/admin/settings/turnstile/reset" class="danger-zone">{{ csrf_field() }}<button class="small danger">{{ _("Go back to the .env keys") }}</button></form>
   {% endif %}
   {% endif %}
 </div>

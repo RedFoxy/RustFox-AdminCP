@@ -18,12 +18,12 @@
     <dt>{{ _("Last seen") }}</dt><dd>{{ dev.last_seen|dt }}</dd>
     <dt>{{ _("Active connections") }}</dt><dd>{{ dev.conns }}
       {% if dev.conns and dev.last_seen and dev.last_seen >= cutoff %}
-      <form method="post" action="/admin/devices/{{ dev.id }}/disconnect" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="small danger">{{ _("Close connections") }}</button></form>
+      <form method="post" action="/admin/devices/{{ dev.id }}/disconnect" class="inline">{{ csrf_field() }}<button class="small danger">{{ _("Close connections") }}</button></form>
       {% endif %}</dd>
   </dl>
 </div>
 <form method="post" class="card">
-  <input type="hidden" name="csrf" value="{{ csrf }}">
+  {{ csrf_field() }}
   <label>{{ _("Name (alias)") }} <input name="alias" value="{{ dev.alias }}" maxlength="128"></label>
   <label>{{ _("Note") }} <input name="note" value="{{ dev.note }}" maxlength="255"></label>
   {% if is_admin %}<label>{{ _("Assigned user") }}
@@ -44,7 +44,7 @@
 {% else %}<tr><td colspan="8" class="muted">{{ _("None yet.") }}</td></tr>{% endfor %}</table>
 <details><summary>{{ _("System info sent by the client") }}</summary><pre>{{ sysinfo }}</pre></details>
 {% if is_admin %}<form method="post" action="/admin/devices/{{ dev.id }}/delete" class="danger-zone">
-  <input type="hidden" name="csrf" value="{{ csrf }}">
+  {{ csrf_field() }}
   <button class="danger">{{ _("Delete from panel") }}</button>
   <span class="muted">{{ _("The device will come back the next time it checks in, if the client is still set up for this server.") }}</span>
 </form>{% endif %}

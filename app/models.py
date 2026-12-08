@@ -90,7 +90,7 @@ class ClientToken(Base):
     __tablename__ = "client_tokens"
     id: Mapped[int] = mapped_column(primary_key=True)
     token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
-    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     rd_id: Mapped[str] = mapped_column(String(64), default="")
     uuid: Mapped[str] = mapped_column(String(128), default="")
     device_name: Mapped[str] = mapped_column(String(255), default="")
@@ -134,7 +134,7 @@ class AuditConn(Base):
     conn_type: Mapped[int] = mapped_column(Integer, default=0)
     auth: Mapped[str] = mapped_column(String(64), default="")
     note: Mapped[str] = mapped_column(String(512), default="")
-    nonce: Mapped[str] = mapped_column(String(64), default="", index=True)
+    nonce: Mapped[str] = mapped_column(String(64), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
     authorized_at: Mapped[datetime | None] = mapped_column(DateTime)
     closed_at: Mapped[datetime | None] = mapped_column(DateTime)
@@ -150,7 +150,7 @@ class AuditFile(Base):
     is_file: Mapped[bool] = mapped_column(Boolean, default=True)
     direction: Mapped[int] = mapped_column(Integer, default=0)
     info: Mapped[str] = mapped_column(Text, default="")
-    nonce: Mapped[str] = mapped_column(String(64), default="", index=True)
+    nonce: Mapped[str] = mapped_column(String(64), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
     raw: Mapped[str] = mapped_column(Text, default="{}")
 
@@ -161,7 +161,7 @@ class AuditAlarm(Base):
     rd_id: Mapped[str] = mapped_column(String(64), index=True)
     alarm_type: Mapped[int] = mapped_column(Integer, default=0)
     info: Mapped[str] = mapped_column(Text, default="")
-    nonce: Mapped[str] = mapped_column(String(64), default="", index=True)
+    nonce: Mapped[str] = mapped_column(String(64), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
     raw: Mapped[str] = mapped_column(Text, default="{}")
 
@@ -190,12 +190,13 @@ class LoginAttempt(Base):
     source: Mapped[str] = mapped_column(String(16))  # admin | client
     username: Mapped[str] = mapped_column(String(64), default="")
     ip: Mapped[str] = mapped_column(String(64), default="")
-    ip_key: Mapped[str] = mapped_column(String(64), default="", index=True)
+    ip_key: Mapped[str] = mapped_column(String(64), default="")
     success: Mapped[bool] = mapped_column(Boolean, default=False)
     reason: Mapped[str] = mapped_column(String(64), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
-    __table_args__ = (Index("ix_login_attempts_ip_time", "ip", "created_at"),)
+    # the per-IP limits filter on ip_key and a time window
+    __table_args__ = (Index("ix_login_attempts_ipkey_time", "ip_key", "created_at"),)
 
 
 class AdminLog(Base):

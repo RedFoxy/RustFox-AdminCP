@@ -8,19 +8,29 @@ from sqlalchemy.orm import Session
 from .models import Device, User
 
 
+def _visible(stmt, me: User):
+    if me.is_admin:
+        return stmt
+    conds = [Device.user_id == me.id]
+    if me.group_id:
+        member_ids = select(User.id).where(User.group_id == me.group_id)
+        conds += [Device.group_id == me.group_id, Device.user_id.in_(member_ids)]
+    return stmt.where(or_(*conds))
+
+
 def visible_devices_stmt(me: User):
-    stmt = select(Device).order_by(Device.rd_id)
-    if not me.is_admin:
-        conds = [Device.user_id == me.id]
-        if me.group_id:
-            member_ids = select(User.id).where(User.group_id == me.group_id)
-            conds += [Device.group_id == me.group_id, Device.user_id.in_(member_ids)]
-        stmt = stmt.where(or_(*conds))
-    return stmt
+    """The devices the user can see, unordered (each caller picks its own order)."""
+    return _visible(select(Device), me)
 
 
-def visible_rd_ids(db: Session, me: User) -> set[str]:
-    return {d.rd_id for d in db.scalars(visible_devices_stmt(me))}
+def visible_ids_stmt(me: User):
+    """The RustDesk IDs of those devices, to use as a subquery (no rows loaded)."""
+    return _visible(select(Device.rd_id), me)
+
+
+def can_see_rd_id(db: Session, me: User, rd_id: str) -> bool:
+    dev = db.scalar(select(Device).where(Device.rd_id == rd_id))
+    return bool(dev and can_see_device(me, dev))
 
 
 def can_see_device(me: User, dev: Device) -> bool:

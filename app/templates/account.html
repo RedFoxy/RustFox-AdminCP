@@ -1,9 +1,10 @@
 {% extends "base.html" %}
+{% from "_macros.html" import language_select, revoke_button with context %}
 {% block mainclass %}narrow{% endblock %}
 {% block content %}
 <h1>{{ _("My account") }}</h1>
 <form method="post" action="/admin/account/password" class="card">
-  <input type="hidden" name="csrf" value="{{ csrf }}">
+  {{ csrf_field() }}
   <h3>{{ _("Change password") }}</h3>
   <label>{{ _("Current password") }} <input name="current" type="password" autocomplete="current-password" required maxlength="256"></label>
   <label>{{ _("New password (at least 12 characters)") }} <input name="password" type="password" autocomplete="new-password" required minlength="12" maxlength="256"></label>
@@ -12,7 +13,7 @@
   <p class="muted">{{ _("Your other panel sessions and your client sign-ins will be signed out.") }}</p>
 </form>
 <form method="post" action="/admin/account/email" class="card">
-  <input type="hidden" name="csrf" value="{{ csrf }}">
+  {{ csrf_field() }}
   <h3>{{ _("Email") }}</h3>
   <p class="small">{% if me.pending_email %}<span class="pill">{{ _("to confirm") }}</span> {{ me.pending_email }} · {{ _("check your inbox") }}
   {% elif me.email and me.email_verified_at %}<span class="pill on">{{ _("verified") }}</span> {{ me.email }}
@@ -23,14 +24,10 @@
   <button>{{ _("Send verification email") if me.email and not me.email_verified_at and not me.pending_email else _("Save and verify") }}</button>
 </form>
 <form method="post" action="/admin/account/language" class="card">
-  <input type="hidden" name="csrf" value="{{ csrf }}">
+  {{ csrf_field() }}
   <h3>{{ _("Language") }}</h3>
   <label>{{ _("Panel language") }}
-    <select name="language">
-      <option value=""{% if not me.language %} selected{% endif %}>{{ _("Site default ({name})", name=languages[default_lang]) }}</option>
-      {% for code, name in languages.items() %}<option value="{{ code }}" lang="{{ code }}"{% if me.language == code %} selected{% endif %}>{{ name }}</option>
-      {% endfor %}
-    </select>
+    {{ language_select(me.language) }}
   </label>
   <button>{{ _("Save") }}</button>
 </form>
@@ -39,7 +36,7 @@
   <p><a href="/admin/ab/user/{{ me.id }}">{{ _("My address book") }}</a></p>
   <h3>{{ _("My RustDesk client sign-ins") }}</h3>
   {% for t in tokens %}<div class="row"><span>{{ t.device_name or t.rd_id }} <span class="muted">{{ t.rd_id }} · {{ t.ip }} · {{ _("last used {when}", when=t.last_used_at|dt) }}</span></span>
-  <form method="post" action="/admin/tokens/{{ t.id }}/revoke"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="small">{{ _("Revoke") }}</button></form></div>
+  {{ revoke_button(t) }}</div>
   {% else %}<p class="muted">{{ _("None yet.") }}</p>{% endfor %}
 </div>
 {% endblock %}

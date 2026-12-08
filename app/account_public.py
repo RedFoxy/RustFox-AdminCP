@@ -8,13 +8,12 @@ from fastapi.responses import RedirectResponse
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import accounts, i18n, turnstile
+from . import accounts, client_config, i18n, turnstile
 from .config import get_settings
 from .db import get_db, utcnow
-from .mailer import send_quietly
-from .models import AdminSession, ClientToken, LoginAttempt
-from .security import consteq, hash_password, ip_blocked, ip_key, new_token, password_problem, record_attempt
-from .web import audit, client_ip, load_session, render, same_origin
+from .models import LoginAttempt
+from .security import ip_blocked, ip_key, password_problem, record_attempt
+from .web import audit, client_ip, load_session, pre_ok, render_with_pre, set_lang_cookie
 
 router = APIRouter(prefix="/account")
 misc_router = APIRouter()
@@ -23,36 +22,24 @@ RESET_ACTION = "password_reset"
 
 
 def _page(request: Request, template: str, ctx: dict | None = None, status: int = 200):
-    s = get_settings()
-    pre = new_token()
-    resp = render(request, template, {"pre": pre, "site_key": s.turnstile_site_key, **(ctx or {})}, status=status)
-    resp.set_cookie(s.pre_cookie, pre, max_age=1800, path="/", secure=s.cookie_secure, httponly=True,
-                    samesite="strict")
+    resp = render_with_pre(request, template, {"site_key": get_settings().turnstile_site_key, **(ctx or {})},
+                           status, max_age=1800)
     resp.headers["X-Robots-Tag"] = "noindex"
     return resp
 
 
-def _form_ok(request: Request, pre: str) -> bool:
-    return same_origin(request) and bool(pre) and consteq(pre, request.cookies.get(get_settings().pre_cookie, ""))
-
-
-def _mail(bg: BackgroundTasks, mail: tuple | None) -> None:
-    if mail:
-        bg.add_task(send_quietly, *mail)
-
-
 # ---------------------------------------------------------------- email confirmation
 
-@router.get("/verify-email")
+@router.get(accounts.VERIFY_PATH.removeprefix("/account"))
 def verify_form(request: Request):
     return _page(request, "account_verify.html")
 
 
-@router.post("/verify-email")
+@router.post(accounts.VERIFY_PATH.removeprefix("/account"))
 def verify_submit(request: Request, token: str = Form("", max_length=200), pre: str = Form("", max_length=100),
                   db: Session = Depends(get_db)):
     ip = client_ip(request)
-    if not _form_ok(request, pre):
+    if not pre_ok(request, pre):
         return _page(request, "account_verify.html", {"error": "This page expired: open the link from the email again."}, 400)
     if ip_blocked(db, ip):
         return _page(request, "account_verify.html", {"error": "Too many failed attempts. Please try again later."}, 429)
@@ -71,19 +58,19 @@ def verify_submit(request: Request, token: str = Form("", max_length=200), pre: 
 
 # ---------------------------------------------------------------- forgotten password
 
-@router.get("/forgot-password")
+@router.get(accounts.FORGOT_PATH.removeprefix("/account"))
 def forgot_form(request: Request):
     return _page(request, "account_forgot.html", {"action": RESET_ACTION, "mail_ok": get_settings().mail_configured})
 
 
-@router.post("/forgot-password")
+@router.post(accounts.FORGOT_PATH.removeprefix("/account"))
 async def forgot_submit(request: Request, bg: BackgroundTasks, email: str = Form("", max_length=254),
                         pre: str = Form("", max_length=100),
                         cf_token: str = Form("", alias="cf-turnstile-response", max_length=4096),
                         db: Session = Depends(get_db)):
     ip = client_ip(request)
     ctx = {"action": RESET_ACTION, "mail_ok": get_settings().mail_configured}
-    if not _form_ok(request, pre):
+    if not pre_ok(request, pre):
         return _page(request, "account_forgot.html", {**ctx, "error": "This page expired, please try again."}, 400)
     if ip_blocked(db, ip):
         return _page(request, "account_forgot.html", {**ctx, "error": "Too many failed attempts. Please try again later."}, 429)
@@ -99,19 +86,19 @@ async def forgot_submit(request: Request, bg: BackgroundTasks, email: str = Form
     if recent < MAX_RESET_REQUESTS_PER_IP_HOUR:
         user = accounts.find_for_reset(db, email)
         if user:
-            _mail(bg, accounts.reset_mail(db, user, ip))
+            accounts.send_later(bg, accounts.reset_mail(db, user, ip))
     db.commit()
     return _page(request, "account_forgot.html", {**ctx, "sent": True})
 
 
 # ---------------------------------------------------------------- new password
 
-@router.get("/reset-password")
+@router.get(accounts.RESET_PATH.removeprefix("/account"))
 def reset_form(request: Request):
     return _page(request, "account_reset.html", {"action": RESET_ACTION})
 
 
-@router.post("/reset-password")
+@router.post(accounts.RESET_PATH.removeprefix("/account"))
 async def reset_submit(request: Request, bg: BackgroundTasks, token: str = Form("", max_length=200),
                        password: str = Form("", max_length=256), password2: str = Form("", max_length=256),
                        pre: str = Form("", max_length=100),
@@ -119,7 +106,7 @@ async def reset_submit(request: Request, bg: BackgroundTasks, token: str = Form(
                        db: Session = Depends(get_db)):
     ip = client_ip(request)
     ctx = {"action": RESET_ACTION}
-    if not _form_ok(request, pre):
+    if not pre_ok(request, pre):
         return _page(request, "account_reset.html", {**ctx, "error": "This page expired: open the link from the email again."}, 400)
     if ip_blocked(db, ip):
         return _page(request, "account_reset.html", {**ctx, "error": "Too many failed attempts. Please try again later."}, 429)
@@ -140,21 +127,13 @@ async def reset_submit(request: Request, bg: BackgroundTasks, token: str = Form(
         err = "The two passwords don't match."
     if err:  # the link stays valid: the user can try again
         return _page(request, "account_reset.html", {**ctx, "error": err, "token": token}, 400)
-    now = utcnow()
-    t.used_at = now
-    db.query(accounts.EmailToken).filter(accounts.EmailToken.user_id == user.id, accounts.EmailToken.purpose == "reset",
-                                         accounts.EmailToken.used_at.is_(None)).update({"used_at": now})
-    user.password_hash = hash_password(password)
-    user.password_changed_at = now
+    accounts.invalidate_tokens(db, user.id, "reset")
+    accounts.set_password(db, user, password, unlock_user=True)
     user.must_change_password = False
-    user.failed_count, user.locked_until = 0, None
-    user.client_failed_count, user.client_locked_until = 0, None
-    db.query(ClientToken).filter(ClientToken.user_id == user.id).update({"revoked": True})
-    db.query(AdminSession).filter(AdminSession.user_id == user.id).delete()
     record_attempt(db, "reset", user.username, ip, True, "password_reset")
-    audit(db, request, user, "password_reset", "tramite link email")
+    audit(db, request, user, "password_reset", "with the emailed link")
     db.commit()
-    _mail(bg, accounts.password_changed_mail(user, ip))
+    accounts.send_later(bg, accounts.password_changed_mail(user, ip))
     return _page(request, "account_reset.html", {**ctx, "done": True})
 
 
@@ -165,7 +144,7 @@ _OLD_PATHS = {
     "/accesso/verifica-email": accounts.VERIFY_PATH,
     "/accesso/reimposta-password": accounts.RESET_PATH,
     "/accesso/password-dimenticata": accounts.FORGOT_PATH,
-    "/scarica": "/download",
+    client_config.OLD_DOWNLOAD_PATH: client_config.DOWNLOAD_PATH,
 }
 
 
@@ -198,8 +177,4 @@ def set_language(code: str, request: Request, next: str = "/admin/", db: Session
     if sess and sess.stage == "full" and sess.user.language != code:
         sess.user.language = code
         db.commit()
-    s = get_settings()
-    resp = RedirectResponse(target, status_code=303)
-    resp.set_cookie(i18n.COOKIE, code, max_age=365 * 86400, path="/", secure=s.cookie_secure, httponly=True,
-                    samesite="lax")
-    return resp
+    return set_lang_cookie(RedirectResponse(target, status_code=303), code)

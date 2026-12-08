@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 
 from app import bootstrap, config
 from app.main import app
-from app.models import AdminSession, User
+from app.models import User
 from conftest import get_csrf, get_pre
 
 
@@ -39,8 +39,9 @@ def test_guessable_or_missing_first_admin_gets_random_name(db, monkeypatch):
     ensure(db)
     name = db.query(User).one().username
     assert re.fullmatch(r"adm-[0-9a-f]{8}", name)
-    from app.bootstrap import username_problem
-    assert username_problem("root") and username_problem("a") and not username_problem("gianni.it")
+    from app.accounts import username_problem
+    assert username_problem(None, "root", admin=True) and username_problem(None, "a")
+    assert not username_problem(None, "gianni.it", admin=True) and not username_problem(None, "root")
 
 
 def test_forced_password_change_after_first_login(db, monkeypatch):

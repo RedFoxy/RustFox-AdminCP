@@ -1,20 +1,18 @@
 {% extends "base.html" %}
+{% from "_macros.html" import language_select, revoke_button with context %}
 {% block content %}
 <p><a href="/admin/users">← {{ _("Users") }}</a></p>
 {% if not u %}
 <h1>{{ _("New user") }}</h1>
 <form method="post" class="card">
-  <input type="hidden" name="csrf" value="{{ csrf }}">
+  {{ csrf_field() }}
   <label>{{ _("Username") }} <input name="username" value="{{ form.username if form else '' }}" required maxlength="64" pattern="[a-z0-9][a-z0-9._\-]{1,63}"></label>
   <label>{{ _("Display name") }} <input name="display_name" value="{{ form.display_name if form else '' }}" maxlength="128"></label>
   <label>{{ _("Email") }} <input name="email" type="email" value="{{ form.email if form else '' }}" maxlength="254" required></label>
   <p class="muted small">{{ _("The user gets an email with a confirmation link. The account can't be used until they open it.") }}
   {{ _("The same address is used for password recovery.") }}</p>
   {% set sel_lang = form.language if form else "" %}
-  <label>{{ _("Language") }} <select name="language">
-    <option value="" {% if not sel_lang %}selected{% endif %}>{{ _("Site default ({name})", name=languages[default_lang]) }}</option>
-    {% for code, name in languages.items() %}<option value="{{ code }}" {% if sel_lang == code %}selected{% endif %}>{{ name }}</option>{% endfor %}
-  </select></label>
+  <label>{{ _("Language") }} {{ language_select(sel_lang) }}</label>
   <p class="muted small">{{ _("Emails to this user are written in this language.") }}</p>
   <label>{{ _("Note") }} <input name="note" value="{{ form.note if form else '' }}" maxlength="255"></label>
   <label>{{ _("Password (at least 12 characters)") }} <input name="password" type="password" autocomplete="new-password" required minlength="12" maxlength="256"></label>
@@ -30,7 +28,7 @@
 <h1>{{ u.username }} {% if u.is_admin %}<span class="pill admin">{{ _("admin") }}</span>{% else %}<span class="pill">{{ _("user") }}</span>{% endif %}</h1>
 <div class="grid2">
 <form method="post" action="/admin/users/{{ u.id }}" class="card">
-  <input type="hidden" name="csrf" value="{{ csrf }}">
+  {{ csrf_field() }}
   <label>{{ _("Display name") }} <input name="display_name" value="{{ u.display_name }}" maxlength="128"></label>
   <label>{{ _("Email") }} <input name="email" type="email" value="{{ u.pending_email or u.email }}" maxlength="254" {% if not u.verification_exempt %}required{% endif %}></label>
   <p class="small">{% if u.pending_email %}<span class="pill">{{ _("pending") }}</span> {{ _("New address {new}. {old} stays in use until it's confirmed.", new=u.pending_email, old=u.email) }}
@@ -38,10 +36,7 @@
   {% elif u.email %}<span class="pill off">{{ _("not verified") }}</span>{% if not u.verification_exempt %} {{ _("The account can't be used until it's confirmed.") }}{% endif %}
   {% else %}<span class="muted">{{ _("No email, so no password recovery.") }}</span>{% endif %}
   {% if u.verification_exempt %}<br><span class="muted">{{ _("This account is exempt from verification (first administrator, created from the shell, or created before email verification existed).") }}</span>{% endif %}</p>
-  <label>{{ _("Language") }} <select name="language">
-    <option value="" {% if not u.language %}selected{% endif %}>{{ _("Site default ({name})", name=languages[default_lang]) }}</option>
-    {% for code, name in languages.items() %}<option value="{{ code }}" {% if u.language == code %}selected{% endif %}>{{ name }}</option>{% endfor %}
-  </select></label>
+  <label>{{ _("Language") }} {{ language_select(u.language) }}</label>
   <p class="muted small">{{ _("Emails to this user are written in this language.") }}</p>
   <label>{{ _("Note") }} <input name="note" value="{{ u.note }}" maxlength="255"></label>
   <label>{{ _("Group") }} <select name="group_id"><option value="">—</option>{% for g in groups %}<option value="{{ g.id }}" {% if u.group_id == g.id %}selected{% endif %}>{{ g.name }}</option>{% endfor %}</select></label>
@@ -53,7 +48,7 @@
 </form>
 <div>
 <form method="post" action="/admin/users/{{ u.id }}/password" class="card">
-  <input type="hidden" name="csrf" value="{{ csrf }}">
+  {{ csrf_field() }}
   <h3>{{ _("Set a new password") }}</h3>
   <label>{{ _("New password") }} <input name="password" type="password" autocomplete="new-password" required minlength="12" maxlength="256"></label>
   {% if u.id != me.id %}<label class="check"><input type="checkbox" name="must_change" value="1" checked> {{ _("Require a password change on next panel sign-in") }}</label>{% endif %}
@@ -61,23 +56,23 @@
   <p class="muted">{{ _("This revokes all of this user's client sign-ins.") }}</p>
 </form>
 {% if u.pending_email or (u.email and not u.email_verified_at) %}
-<form method="post" action="/admin/users/{{ u.id }}/send-verification" class="card"><input type="hidden" name="csrf" value="{{ csrf }}">
+<form method="post" action="/admin/users/{{ u.id }}/send-verification" class="card">{{ csrf_field() }}
   <button>{{ _("Resend verification email") }}</button> <span class="muted small">{{ _("to {email}", email=(u.pending_email or u.email)) }}</span></form>
 {% endif %}
 <div class="card">
   <h3>{{ _("Two-step verification: on") if u.totp_enabled else _("Two-step verification: off") }}</h3>
   <p class="muted"><a href="/admin/ab/user/{{ u.id }}">{{ _("Personal address book") }}</a>: {{ _("{count} contacts.", count=ab_count) }} {{ _("Last sign-in: {when}.", when=u.last_login_at|dt) }}</p>
-  <form method="post" action="/admin/users/{{ u.id }}/reset-2fa"><input type="hidden" name="csrf" value="{{ csrf }}"><button>{{ _("Reset 2FA") }}</button></form>
+  <form method="post" action="/admin/users/{{ u.id }}/reset-2fa">{{ csrf_field() }}<button>{{ _("Reset 2FA") }}</button></form>
 </div>
 </div>
 </div>
 <h2>{{ _("Client sign-ins") }}</h2>
 <table><tr><th>{{ _("Device") }}</th><th>{{ _("Name") }}</th><th>{{ _("IP") }}</th><th>{{ _("Created") }}</th><th>{{ _("Last used") }}</th><th>{{ _("Expires") }}</th><th></th></tr>
 {% for t in tokens %}<tr class="{{ 'muted' if t.revoked else '' }}"><td>{{ t.rd_id }}</td><td>{{ t.device_name }}</td><td>{{ t.ip }}</td><td>{{ t.created_at|dt }}</td><td>{{ t.last_used_at|dt }}</td><td>{{ t.expires_at|dt }}</td>
-<td>{% if not t.revoked %}<form method="post" action="/admin/tokens/{{ t.id }}/revoke?back=/admin/users/{{ u.id }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="small">{{ _("Revoke") }}</button></form>{% else %}{{ _("revoked") }}{% endif %}</td></tr>
+<td>{% if not t.revoked %}{{ revoke_button(t, "/admin/users/" ~ u.id) }}{% else %}{{ _("revoked") }}{% endif %}</td></tr>
 {% else %}<tr><td colspan="7" class="muted">{{ _("None yet.") }}</td></tr>{% endfor %}</table>
 {% if me.id != u.id %}
-<form method="post" action="/admin/users/{{ u.id }}/delete" class="danger-zone"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="danger">{{ _("Delete user") }}</button></form>
+<form method="post" action="/admin/users/{{ u.id }}/delete" class="danger-zone">{{ csrf_field() }}<button class="danger">{{ _("Delete user") }}</button></form>
 {% endif %}
 {% endif %}
 {% endblock %}

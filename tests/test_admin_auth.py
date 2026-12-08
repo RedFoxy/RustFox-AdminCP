@@ -1,13 +1,7 @@
 import pyotp
 
 from app.models import AdminSession, LoginAttempt, User
-from conftest import ADMIN_PW, admin_login, get_csrf, get_pre, make_user
-
-
-def _login(client, username="admin", pw=ADMIN_PW, captcha="ok"):
-    pre = get_pre(client)
-    return client.post("/admin/login", data={"username": username, "password": pw, "pre": pre,
-                                             "cf-turnstile-response": captcha}, follow_redirects=False)
+from conftest import ADMIN_PW, admin_login, get_csrf, get_pre, make_user, post_login as _login
 
 
 def test_pages_require_login(client):

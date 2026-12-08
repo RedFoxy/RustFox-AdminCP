@@ -13,12 +13,12 @@
   {% endif %}
   <ol>
     <li>{{ _("The person opens the page, enters the code and downloads {file}.", file=paths.zip) }} <a href="/admin/client/{{ paths.zip }}">{{ _("Or download it yourself and send it to them.") }}</a></li>
-    <li>{{ _("They extract the archive, double-click {file} and confirm the administrator prompt.", file="install-rustdesk.cmd") }}</li>
+    <li>{{ _("They extract the archive, double-click {file} and confirm the administrator prompt.", file=paths.script) }}</li>
     <li>{{ _("The script downloads the latest version from GitHub, checks its digital signature, installs it and sets it up. At the end it shows the computer's ID.") }}</li>
   </ol>
   <p class="muted">{{ _("If RustDesk is already installed, the script only applies the settings.") }}</p>
   <form method="post" action="/admin/client/download" class="row">
-    <input type="hidden" name="csrf" value="{{ csrf }}">
+    {{ csrf_field() }}
     {% if download_enabled %}<button class="small danger">{{ _("Turn off public download") }}</button>
     {% else %}<input type="hidden" name="enable" value="1"><button class="small primary">{{ _("Turn on public download") }}</button>{% endif %}
   </form>

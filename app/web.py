@@ -9,22 +9,33 @@ from urllib.parse import urlparse
 from fastapi import Depends, HTTPException, Request
 from fastapi.responses import RedirectResponse
 from fastapi.templating import Jinja2Templates
-from sqlalchemy.orm import Session
+from jinja2 import pass_context
+from markupsafe import Markup
+from sqlalchemy.orm import Session, joinedload
 
-from . import i18n
+from . import accounts, client_config, i18n
 from .config import get_settings
 from .version import __version__
 from .db import get_db, utcnow
 from .models import AdminLog, AdminSession, User
-from .security import consteq, token_hash
+from .security import consteq, new_token, token_hash
 
 templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 templates.env.globals["settings"] = get_settings
 templates.env.globals["version"] = __version__
 templates.env.globals["paths"] = {
-    "forgot": "/account/forgot-password", "reset": "/account/reset-password",
-    "verify": "/account/verify-email", "download": "/download", "zip": "install-rustdesk.zip",
+    "forgot": accounts.FORGOT_PATH, "download": client_config.DOWNLOAD_PATH,
+    "zip": client_config.ZIP_NAME, "script": client_config.SCRIPT_NAME,
 }
+
+
+@pass_context
+def _csrf_field(ctx) -> Markup:
+    """The hidden CSRF field that every panel form needs."""
+    return Markup('<input type="hidden" name="csrf" value="%s">') % ctx.get("csrf", "")
+
+
+templates.env.globals["csrf_field"] = _csrf_field
 
 
 def _fmt_dt(dt) -> str:
@@ -85,12 +96,41 @@ def same_origin(request: Request) -> bool:
     return u.hostname in (s.public_host, "testserver")
 
 
+def render_with_pre(request: Request, name: str, ctx: dict, status: int = 200, max_age: int = 900):
+    """Public forms: the page carries a one-off value that the form sends back and that also sits in a cookie
+    (with same_origin, it stops forms posted from other sites or by bots that don't keep cookies)."""
+    s = get_settings()
+    pre = new_token()
+    resp = render(request, name, {**ctx, "pre": pre}, status=status)
+    resp.set_cookie(s.pre_cookie, pre, max_age=max_age, path="/", secure=s.cookie_secure, httponly=True,
+                    samesite="strict")
+    return resp
+
+
+def pre_ok(request: Request, pre: str) -> bool:
+    return same_origin(request) and bool(pre) and consteq(pre, request.cookies.get(get_settings().pre_cookie, ""))
+
+
+def set_lang_cookie(resp, code: str):
+    """Remembers the language for visitors and the sign-in page (empty = site default)."""
+    if code:
+        resp.set_cookie(i18n.COOKIE, code, max_age=365 * 86400, path="/", secure=get_settings().cookie_secure,
+                        httponly=True, samesite="lax")
+    else:
+        resp.delete_cookie(i18n.COOKIE, path="/")
+    return resp
+
+
+SESSION_TOUCH = timedelta(seconds=60)   # last_seen is written at most once a minute
+
+
 def load_session(request: Request, db: Session) -> AdminSession | None:
     s = get_settings()
     tok = request.cookies.get(s.admin_cookie)
     if not tok or len(tok) > 200:
         return None
-    sess = db.query(AdminSession).filter_by(token_hash=token_hash(tok)).one_or_none()
+    sess = (db.query(AdminSession).options(joinedload(AdminSession.user))
+            .filter_by(token_hash=token_hash(tok)).one_or_none())
     if not sess:
         return None
     now = utcnow()
@@ -103,8 +143,9 @@ def load_session(request: Request, db: Session) -> AdminSession | None:
         db.delete(sess)
         db.commit()
         return None
-    sess.last_seen = now
-    db.commit()
+    if now - sess.last_seen >= SESSION_TOUCH:
+        sess.last_seen = now
+        db.commit()
     return sess
 
 
@@ -125,6 +166,11 @@ async def check_csrf(request: Request, sess: AdminSession = Depends(admin_sessio
         if not same_origin(request) or not consteq(str(form.get("csrf", "")), sess.csrf_token):
             raise HTTPException(403, "Invalid request (CSRF)")
     return sess
+
+
+def current_user(request: Request) -> User:
+    """The signed-in user (set by admin_session)."""
+    return request.state.admin.user
 
 
 def require_admin(sess: AdminSession = Depends(check_csrf)) -> AdminSession:

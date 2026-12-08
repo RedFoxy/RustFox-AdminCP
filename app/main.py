@@ -10,7 +10,7 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import bootstrap
+from . import addressbook, bootstrap
 from . import account_public, admin_ab, admin_auth, admin_pages, admin_settings, api, public_download, settings_store
 from .config import config_problems, get_settings
 from .version import __version__
@@ -111,6 +111,10 @@ def create_app() -> FastAPI:
     @app.exception_handler(api._Unauthorized)
     async def _unauth(_request: Request, _exc):
         return JSONResponse({"error": "Invalid token"}, status_code=401)
+
+    @app.exception_handler(addressbook.AbError)
+    async def _ab_error(_request: Request, exc: addressbook.AbError):
+        return api.err(exc, exc.status)   # address book API: {"error"} in the client's language
 
     app.mount("/static", StaticFiles(directory=str(Path(__file__).parent / "static")), name="static")
     app.include_router(admin_auth.router)

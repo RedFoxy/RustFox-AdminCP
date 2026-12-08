@@ -16,7 +16,9 @@ from sqlalchemy.orm import Session
 
 from .config import get_settings
 from .db import utcnow
-from .models import LoginAttempt, User
+from .models import (
+    AdminSession, AuditAlarm, AuditConn, AuditFile, AuditNonce, EmailToken, LoginAttempt, PendingClientLogin, User,
+)
 from .i18n import Text
 
 _ph = PasswordHasher()  # Argon2id, default parameters (RFC 9106 low-memory)
@@ -156,11 +158,9 @@ def register_success(user: User, scope: str = "admin") -> None:
 
 def prune(db: Session) -> None:
     """Periodic cleanup of the tables that grow on their own."""
-    from .models import EmailToken
-    db.query(EmailToken).filter(EmailToken.created_at < utcnow() - timedelta(days=7)).delete()
-    from .models import AdminSession, AuditAlarm, AuditConn, AuditFile, AuditNonce, PendingClientLogin
     s = get_settings()
     now = utcnow()
+    db.query(EmailToken).filter(EmailToken.created_at < now - timedelta(days=7)).delete()
     db.query(LoginAttempt).filter(LoginAttempt.created_at < now - timedelta(days=90)).delete()
     db.query(AuditNonce).filter(AuditNonce.created_at < now - timedelta(days=2)).delete()
     db.query(PendingClientLogin).filter(PendingClientLogin.created_at < now - timedelta(hours=1)).delete()

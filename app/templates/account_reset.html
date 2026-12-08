@@ -1,6 +1,7 @@
 {% extends "base.html" %}
+{% from "_macros.html" import turnstile_script, turnstile_widget with context %}
 {% block title %}{{ _("New password") }} · RustFox AdminCP{% endblock %}
-{% block head %}{% if not done and not invalid %}<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>{% endif %}{% endblock %}
+{% block head %}{% if not done and not invalid %}{{ turnstile_script() }}{% endif %}{% endblock %}
 {% block mainclass %}narrow{% endblock %}
 {% block content %}
 <h1>{{ _("Choose a new password") }}</h1>
@@ -17,7 +18,7 @@
   <input type="hidden" name="token" id="token" value="{{ token or '' }}">
   <label>{{ _("New password (at least 12 characters)") }} <input name="password" type="password" autocomplete="new-password" required minlength="12" maxlength="256"></label>
   <label>{{ _("Repeat the new password") }} <input name="password2" type="password" autocomplete="new-password" required minlength="12" maxlength="256"></label>
-  <div class="cf-turnstile" data-sitekey="{{ site_key }}" data-action="{{ action }}" data-theme="auto"></div>
+  {{ turnstile_widget(site_key, action) }}
   <button class="primary">{{ _("Save the new password") }}</button>
 </form>
 <script src="/static/link-token.js" defer></script>

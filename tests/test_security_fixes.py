@@ -1,6 +1,4 @@
-import pyotp
-
-from app.models import AdminSession, AuditConn, Device, LoginAttempt, User
+from app.models import AdminSession, AuditConn, Device, User
 from app.security import ip_key
 from conftest import ADMIN_PW, USER_PW, admin_login, get_csrf, get_pre, make_user
 from test_api import DEV, auth, login, sysinfo, token_for

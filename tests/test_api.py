@@ -4,9 +4,7 @@ import pyotp
 
 from app import client_config
 from app.models import AuditConn, ClientToken, Device, Group, User
-from conftest import USER_PW, admin_login, get_csrf, make_user
-
-DEV = {"id": "123456789", "uuid": "dXVpZA=="}
+from conftest import DEV, USER_PW, admin_login, get_csrf, make_user
 
 
 def login(client, username="mario", pw=USER_PW, **extra):

@@ -10,7 +10,6 @@ from fastapi import BackgroundTasks, APIRouter, Depends, Form, HTTPException, Re
 from sqlalchemy.orm import Session
 
 from . import accounts, turnstile
-from .mailer import send_quietly
 from .config import get_settings
 from .db import get_db
 from .models import AdminSession, User
@@ -19,7 +18,7 @@ from .security import (
     record_attempt, register_failure, register_success, token_hash, totp_uri,
     user_locked, verify_password,
 )
-from .web import audit, client_ip, load_session, redirect, render, same_origin
+from .web import audit, client_ip, load_session, pre_ok, redirect, render, render_with_pre, same_origin
 
 router = APIRouter(prefix="/admin")
 
@@ -35,12 +34,9 @@ def _set_cookie(resp, name: str, value: str, max_age: int | None = None):
 
 def _login_page(request: Request, error: str = "", status: int = 200):
     s = get_settings()
-    pre = new_token()
-    resp = render(request, "login.html", {"error": error, "pre": pre, "test_keys": s.turnstile_is_test,
-                                          "site_key": s.turnstile_site_key,
-                                          "action": turnstile.ACTION}, status=status)
-    _set_cookie(resp, s.pre_cookie, pre, max_age=900)
-    return resp
+    return render_with_pre(request, "login.html", {"error": error, "test_keys": s.turnstile_is_test,
+                                                   "site_key": s.turnstile_site_key, "action": turnstile.ACTION},
+                           status)
 
 
 @router.get("/login")
@@ -65,8 +61,7 @@ async def login_submit(
     ip = client_ip(request)
     username = username.strip().lower()
 
-    cookie_pre = request.cookies.get(s.pre_cookie, "")
-    if not same_origin(request) or not pre or not consteq(pre, cookie_pre):
+    if not pre_ok(request, pre):
         return _login_page(request, "The form expired, please try again.", 400)
 
     if ip_blocked(db, ip):
@@ -94,9 +89,7 @@ async def login_submit(
         return _login_page(request, GENERIC_ERR, 400)
     if not accounts.can_use_account(user):
         # correct password but email not confirmed yet: resend the email (with an hourly limit)
-        mail = accounts.verification_mail(db, user, ip) if get_settings().mail_configured else None
-        if mail:
-            bg.add_task(send_quietly, *mail)
+        accounts.queue_verification(db, bg, user, ip)
         record_attempt(db, "admin", username, ip, False, "email_unverified")
         db.commit()
         return _login_page(request, "This account isn't active yet: confirm your email address with the link we "

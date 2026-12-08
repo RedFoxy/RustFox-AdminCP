@@ -1,6 +1,7 @@
 {% extends "base.html" %}
+{% from "_macros.html" import turnstile_script, turnstile_widget with context %}
 {% block title %}{{ _("Forgot password") }} · RustFox AdminCP{% endblock %}
-{% block head %}{% if mail_ok and not sent %}<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>{% endif %}{% endblock %}
+{% block head %}{% if mail_ok and not sent %}{{ turnstile_script() }}{% endif %}{% endblock %}
 {% block mainclass %}narrow{% endblock %}
 {% block content %}
 <h1>{{ _("Forgot password") }}</h1>
@@ -13,7 +14,7 @@
 <form method="post" class="card">
   <input type="hidden" name="pre" value="{{ pre }}">
   <label>{{ _("Your account's email address") }} <input name="email" type="email" autocomplete="email" required maxlength="254" autofocus></label>
-  <div class="cf-turnstile" data-sitekey="{{ site_key }}" data-action="{{ action }}" data-theme="auto"></div>
+  {{ turnstile_widget(site_key, action) }}
   <button class="primary">{{ _("Send the link") }}</button>
 </form>
 <p><a href="/admin/login">{{ _("Back to sign in") }}</a></p>

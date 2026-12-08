@@ -9,7 +9,7 @@ from app import accounts, config, mailer
 from app.db import utcnow
 from app.main import app
 from app.models import AdminSession, ClientToken, EmailToken, User
-from conftest import USER_PW, admin_login, get_csrf, make_user
+from conftest import USER_PW, admin_login, get_csrf, get_pre, make_user
 from test_api import login
 
 MAIL = {"smtp_host": "smtp.example.com", "smtp_from": "RustFox <noreply@example.com>"}
@@ -31,12 +31,6 @@ def link_token(body, path):
     m = re.search(re.escape(path) + r"#t=([A-Za-z0-9_-]+)", body)
     assert m, body
     return m.group(1)
-
-
-def pre_of(c, url):
-    r = c.get(url)
-    assert r.status_code == 200
-    return re.search(r'name="pre" value="([^"]+)"', r.text).group(1)
 
 
 def create_user_via_panel(client, db, email="mario@example.org"):
@@ -62,10 +56,10 @@ def test_verification_flow(client, db, outbox):
         assert tok not in page.text and "link-token.js" in page.text
         pre = re.search(r'name="pre" value="([^"]+)"', page.text).group(1)
         assert c.post(accounts.VERIFY_PATH, data={"token": "x" * 43, "pre": pre}).status_code == 400
-        r = c.post(accounts.VERIFY_PATH, data={"token": tok, "pre": pre_of(c, accounts.VERIFY_PATH)})
+        r = c.post(accounts.VERIFY_PATH, data={"token": tok, "pre": get_pre(c, accounts.VERIFY_PATH)})
         assert r.status_code == 200 and "Address confirmed" in r.text
         # single use
-        assert c.post(accounts.VERIFY_PATH, data={"token": tok, "pre": pre_of(c, accounts.VERIFY_PATH)}).status_code == 400
+        assert c.post(accounts.VERIFY_PATH, data={"token": tok, "pre": get_pre(c, accounts.VERIFY_PATH)}).status_code == 400
     db.expire_all()
     assert db.get(User, u.id).email_verified_at
     assert "access_token" in login(client).json()
@@ -93,7 +87,7 @@ def test_change_email_keeps_old_until_confirmed(client, db, outbox):
     tok = link_token(outbox[-1][2], accounts.VERIFY_PATH)
     assert outbox[-1][0] == "nuovo@example.org"
     with anon() as c:
-        c.post(accounts.VERIFY_PATH, data={"token": tok, "pre": pre_of(c, accounts.VERIFY_PATH)})
+        c.post(accounts.VERIFY_PATH, data={"token": tok, "pre": get_pre(c, accounts.VERIFY_PATH)})
     db.expire_all()
     u = db.get(User, u.id)
     assert u.email == "nuovo@example.org" and u.pending_email == ""
@@ -111,7 +105,7 @@ def test_duplicate_email_rejected(client, db, outbox):
 def test_unverified_user_cannot_enter_panel(client, db, outbox):
     make_user(db, "mario", admin=False, verified=False)
     with anon() as c:
-        pre = pre_of(c, "/admin/login")
+        pre = get_pre(c, "/admin/login")
         r = c.post("/admin/login", data={"username": "mario", "password": "correct horse battery staple", "pre": pre,
                                          "cf-turnstile-response": "ok"}, follow_redirects=False)
         assert r.status_code == 400 and "isn&#39;t active yet" in r.text
@@ -126,12 +120,12 @@ def test_exempt_user_can_login_without_verification(client, db):
 
 
 def forgot(c, email, captcha="ok"):
-    pre = pre_of(c, accounts.FORGOT_PATH)
+    pre = get_pre(c, accounts.FORGOT_PATH)
     return c.post(accounts.FORGOT_PATH, data={"email": email, "pre": pre, "cf-turnstile-response": captcha})
 
 
 def test_password_reset_flow(client, db, outbox):
-    u = make_user(db, "mario", admin=False, totp=False, pw=USER_PW)
+    make_user(db, "mario", admin=False, totp=False, pw=USER_PW)
     tok_client = login(client).json()["access_token"]
     with anon() as c:
         assert forgot(c, "mario@example.com", captcha="bad").status_code == 400
@@ -149,13 +143,13 @@ def test_password_reset_flow(client, db, outbox):
         assert c.post(accounts.RESET_PATH, data={**data, "cf-turnstile-response": "no", "password": "una nuova password lunga",
                                                  "password2": "una nuova password lunga"}).status_code == 400
         # weak password: error, but the link stays valid (and goes back into the form)
-        r = c.post(accounts.RESET_PATH, data={**data, "pre": pre_of(c, accounts.RESET_PATH), "password": "corta", "password2": "corta"})
+        r = c.post(accounts.RESET_PATH, data={**data, "pre": get_pre(c, accounts.RESET_PATH), "password": "corta", "password2": "corta"})
         assert r.status_code == 400 and f'value="{tok}"' in r.text
         new = "una nuova password lunga"
-        r = c.post(accounts.RESET_PATH, data={**data, "pre": pre_of(c, accounts.RESET_PATH), "password": new, "password2": new})
+        r = c.post(accounts.RESET_PATH, data={**data, "pre": get_pre(c, accounts.RESET_PATH), "password": new, "password2": new})
         assert r.status_code == 200 and "Password changed" in r.text
         # single use
-        r = c.post(accounts.RESET_PATH, data={**data, "pre": pre_of(c, accounts.RESET_PATH), "password": new + "2", "password2": new + "2"})
+        r = c.post(accounts.RESET_PATH, data={**data, "pre": get_pre(c, accounts.RESET_PATH), "password": new + "2", "password2": new + "2"})
         assert r.status_code == 400
     assert "changed" in outbox[-1][1]
     db.expire_all()
@@ -182,7 +176,7 @@ def test_reset_no_enumeration_and_limits(client, db, outbox):
 
 
 def test_expired_and_wrong_purpose_tokens(client, db, outbox):
-    u = make_user(db, "mario", admin=False, totp=False)
+    make_user(db, "mario", admin=False, totp=False)
     with anon() as c:
         forgot(c, "mario@example.com")
     tok = link_token(outbox[-1][2], accounts.RESET_PATH)
@@ -210,7 +204,7 @@ def test_reset_kills_admin_sessions(client, db, outbox):
         forgot(c, "admin@example.com")
         tok = link_token(outbox[-1][2], accounts.RESET_PATH)
         new = "un'altra password lunga"
-        c.post(accounts.RESET_PATH, data={"token": tok, "pre": pre_of(c, accounts.RESET_PATH), "cf-turnstile-response": "ok",
+        c.post(accounts.RESET_PATH, data={"token": tok, "pre": get_pre(c, accounts.RESET_PATH), "cf-turnstile-response": "ok",
                                           "password": new, "password2": new})
     db.expire_all()
     assert db.query(AdminSession).count() == 0

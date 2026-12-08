@@ -1,0 +1,20 @@
+{# Shared pieces of the panel pages. Import with: {% from "_macros.html" import name with context %} #}
+
+{% macro turnstile_script() -%}
+<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
+{%- endmacro %}
+
+{% macro turnstile_widget(key, action, language="") -%}
+<div class="cf-turnstile" data-sitekey="{{ key }}" data-action="{{ action }}" data-theme="auto"{% if language %} data-language="{{ language }}"{% endif %}></div>
+{%- endmacro %}
+
+{% macro language_select(selected) -%}
+<select name="language">
+  <option value=""{% if not selected %} selected{% endif %}>{{ _("Site default ({name})", name=languages[default_lang]) }}</option>
+  {% for code, name in languages.items() %}<option value="{{ code }}" lang="{{ code }}"{% if selected == code %} selected{% endif %}>{{ name }}</option>{% endfor %}
+</select>
+{%- endmacro %}
+
+{% macro revoke_button(t, back="") -%}
+<form method="post" action="/admin/tokens/{{ t.id }}/revoke{% if back %}?back={{ back }}{% endif %}">{{ csrf_field() }}<button class="small">{{ _("Revoke") }}</button></form>
+{%- endmacro %}
