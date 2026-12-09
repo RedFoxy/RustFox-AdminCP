@@ -3,6 +3,10 @@
 Versions use the `YYYY.M.N` format: year, month and the release number within that month
 (e.g. `2026.12.1`, `2026.12.2`, then `2027.1.1`). To make a new release: `scripts/bump-version.sh "description"`.
 
+## 2026.12.10 (2026-12-09)
+
+- README: Buy Me a Coffee button.
+
 ## 2026.12.9 (2026-12-09)
 
 - README: screenshots of the main panel pages, in English and Italian, taken from a demo with made-up data. Fix: on the Overview and device pages the connection status and access type are now translated like on the Connections page.

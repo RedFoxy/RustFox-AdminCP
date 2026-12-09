@@ -32,6 +32,8 @@ arrivano in quella lingua.
 > RustDesk Server Pro (a pagamento) oppure con il container hbbs con patch che trovi in questo repository.
 > Tutti i dettagli sono in [I client con account e la chiave del server](#i-client-con-account-e-la-chiave-del-server).
 
+<a href="https://paypal.me/redfoxydarrest" target="_blank"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-blue.png" alt="Buy Me A Coffee" style="height: 60px !important;width: 217px !important;" ></a>
+
 ## Screenshot
 
 Vengono da un'installazione di prova con utenti, dispositivi e indirizzi inventati.

@@ -32,6 +32,8 @@ It's written in Python (FastAPI), stores everything in SQLite and runs in Docker
 > with RustDesk Server Pro (paid) or with the patched hbbs container in this repository. The details are in
 > [Signed-in clients and the server key](#signed-in-clients-and-the-server-key).
 
+<a href="https://paypal.me/redfoxydarrest" target="_blank"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-blue.png" alt="Buy Me A Coffee" style="height: 60px !important;width: 217px !important;" ></a>
+
 ## Screenshots
 
 These come from a demo install filled with made-up users, devices and addresses.
