@@ -18,3 +18,7 @@
 {% macro revoke_button(t, back="") -%}
 <form method="post" action="/admin/tokens/{{ t.id }}/revoke{% if back %}?back={{ back }}{% endif %}">{{ csrf_field() }}<button class="small">{{ _("Revoke") }}</button></form>
 {%- endmacro %}
+
+{% macro conn_auth(value) -%}
+{% for part in (value or "").split(" + ") %}{% if not loop.first %} + {% endif %}{{ _(part) }}{% endfor %}
+{%- endmacro %}

@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_macros.html" import conn_auth with context %}
 {% block content %}
 <p><a href="/admin/devices">← {{ _("Devices") }}</a></p>
 <h1>{{ dev.alias or dev.hostname or dev.rd_id }} <span class="muted">{{ _("ID {id}", id=dev.rd_id) }}</span>
@@ -40,7 +41,7 @@
 </div>
 <h2>{{ _("Recent connections") }}</h2>
 <table><tr><th>{{ _("Start") }}</th><th>{{ _("Status") }}</th><th>{{ _("From") }}</th><th>{{ _("Type") }}</th><th>{{ _("Sign-in") }}</th><th>{{ _("IP") }}</th><th>{{ _("End") }}</th><th>{{ _("Note") }}</th></tr>
-{% for c in conns %}<tr><td>{{ c.created_at|dt }}</td><td>{{ c.action }}</td><td>{{ c.peer_id }} {{ c.peer_name }}</td><td>{{ _(conn_types.get(c.conn_type, c.conn_type|string)) }}</td><td>{{ c.auth }}</td><td>{{ c.ip }}</td><td>{{ c.closed_at|dt }}</td><td>{{ c.note }}</td></tr>
+{% for c in conns %}<tr><td>{{ c.created_at|dt }}</td><td>{{ _(c.action or "") }}</td><td>{{ c.peer_id }} {{ c.peer_name }}</td><td>{{ _(conn_types.get(c.conn_type, c.conn_type|string)) }}</td><td>{{ conn_auth(c.auth) }}</td><td>{{ c.ip }}</td><td>{{ c.closed_at|dt }}</td><td>{{ c.note }}</td></tr>
 {% else %}<tr><td colspan="8" class="muted">{{ _("None yet.") }}</td></tr>{% endfor %}</table>
 <details><summary>{{ _("System info sent by the client") }}</summary><pre>{{ sysinfo }}</pre></details>
 {% if is_admin %}<form method="post" action="/admin/devices/{{ dev.id }}/delete" class="danger-zone">

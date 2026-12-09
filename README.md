@@ -32,6 +32,53 @@ It's written in Python (FastAPI), stores everything in SQLite and runs in Docker
 > with RustDesk Server Pro (paid) or with the patched hbbs container in this repository. The details are in
 > [Signed-in clients and the server key](#signed-in-clients-and-the-server-key).
 
+## Screenshots
+
+These come from a demo install filled with made-up users, devices and addresses.
+
+![Overview](docs/screenshots/en/dashboard.png)
+
+<details>
+<summary>More screenshots</summary>
+
+**Devices, with who uses them and whether they're online**
+
+![Devices, with who uses them and whether they're online](docs/screenshots/en/devices.png)
+
+**A device: details, assigned user and group, recent connections**
+
+![A device: details, assigned user and group, recent connections](docs/screenshots/en/device.png)
+
+**Users**
+
+![Users](docs/screenshots/en/users.png)
+
+**Shared and personal address books**
+
+![Shared and personal address books](docs/screenshots/en/addressbooks.png)
+
+**A shared address book with tags and permissions**
+
+![A shared address book with tags and permissions](docs/screenshots/en/addressbook.png)
+
+**Connection log**
+
+![Connection log](docs/screenshots/en/connections.png)
+
+**Installing RustDesk on the computers you support**
+
+![Installing RustDesk on the computers you support](docs/screenshots/en/client.png)
+
+**Settings**
+
+![Settings](docs/screenshots/en/settings.png)
+
+**Dark mode**
+
+![Dark mode](docs/screenshots/en/devices-dark.png)
+
+</details>
+
 ## What you need
 
 - A Linux server with Docker and the `docker compose` plugin.

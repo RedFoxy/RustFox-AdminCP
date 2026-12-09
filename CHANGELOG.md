@@ -3,6 +3,10 @@
 Versions use the `YYYY.M.N` format: year, month and the release number within that month
 (e.g. `2026.12.1`, `2026.12.2`, then `2027.1.1`). To make a new release: `scripts/bump-version.sh "description"`.
 
+## 2026.12.9 (2026-12-09)
+
+- README: screenshots of the main panel pages, in English and Italian, taken from a demo with made-up data. Fix: on the Overview and device pages the connection status and access type are now translated like on the Connections page.
+
 ## 2026.12.8 (2026-12-08)
 
 - Code review clean-up. Fixes: the device list is sorted by last seen again; two Turnstile key errors and the address book assignment labels are translated; create-admin from the shell checks the username like the panel does (3 to 64 characters, guessable names like admin or root refused for administrators); the Log pager no longer depends on a hard-coded page size; audit details are in English. Faster: visibility checks no longer load every device, address book permissions and imports use far fewer queries, panel pages write the session at most once a minute, indexes fixed (new ones are added and unused ones dropped on start), the old Italian connection log conversion runs only once. Duplicated code merged (password changes, public form checks, confirmation emails, template macros), unused code and four unneeded Python packages removed.

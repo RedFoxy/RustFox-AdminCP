@@ -319,3 +319,20 @@ def test_header_menus_and_footer(client, db):
     page = client.get("/admin/settings").text
     assert __version__ in page and '<script src="/static/menu.js"' in page
     assert '<summary class="active">' in page           # "System" group highlighted on the Settings page
+
+
+def test_connection_status_and_access_translated_everywhere(client, db):
+    from app.models import AuditConn, Device
+    make_user(db)
+    u = db.query(User).filter_by(username="admin").one()
+    u.language = "it"
+    dev = Device(rd_id="111222333", hostname="pc-uno")
+    db.add_all([dev, AuditConn(rd_id="111222333", action="closed", auth="permanent password + TOTP",
+                               peer_id="444555666")])
+    db.commit()
+    admin_login(client, db)
+    for path in ("/admin/", f"/admin/devices/{dev.id}", "/admin/audit/conn"):
+        page = client.get(path).text
+        assert ">chiusa<" in page, path
+        if path != "/admin/":
+            assert "password permanente + TOTP" in page, path

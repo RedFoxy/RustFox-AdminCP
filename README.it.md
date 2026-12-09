@@ -32,6 +32,53 @@ arrivano in quella lingua.
 > RustDesk Server Pro (a pagamento) oppure con il container hbbs con patch che trovi in questo repository.
 > Tutti i dettagli sono in [I client con account e la chiave del server](#i-client-con-account-e-la-chiave-del-server).
 
+## Screenshot
+
+Vengono da un'installazione di prova con utenti, dispositivi e indirizzi inventati.
+
+![Panoramica](docs/screenshots/it/dashboard.png)
+
+<details>
+<summary>Altri screenshot</summary>
+
+**Dispositivi, con chi li usa e se sono online**
+
+![Dispositivi, con chi li usa e se sono online](docs/screenshots/it/devices.png)
+
+**Un dispositivo: dettagli, utente e gruppo assegnati, connessioni recenti**
+
+![Un dispositivo: dettagli, utente e gruppo assegnati, connessioni recenti](docs/screenshots/it/device.png)
+
+**Utenti**
+
+![Utenti](docs/screenshots/it/users.png)
+
+**Rubriche condivise e personali**
+
+![Rubriche condivise e personali](docs/screenshots/it/addressbooks.png)
+
+**Una rubrica condivisa con tag e permessi**
+
+![Una rubrica condivisa con tag e permessi](docs/screenshots/it/addressbook.png)
+
+**Registro delle connessioni**
+
+![Registro delle connessioni](docs/screenshots/it/connections.png)
+
+**Installare RustDesk sui computer che assisti**
+
+![Installare RustDesk sui computer che assisti](docs/screenshots/it/client.png)
+
+**Impostazioni**
+
+![Impostazioni](docs/screenshots/it/settings.png)
+
+**Tema scuro**
+
+![Tema scuro](docs/screenshots/it/devices-dark.png)
+
+</details>
+
 ## Cosa serve
 
 - Un server Linux con Docker e il plugin `docker compose`.

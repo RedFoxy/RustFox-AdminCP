@@ -12,7 +12,7 @@
 <table>
 <tr><th>{{ _("Date") }}</th><th>{{ _("Device") }}</th><th>{{ _("Event") }}</th><th>{{ _("From") }}</th><th>{{ _("IP") }}</th></tr>
 {% for c in recent %}
-<tr><td>{{ c.created_at|dt }}</td><td>{{ c.rd_id }}</td><td>{{ c.action }}</td><td>{{ c.peer_id }} {{ c.peer_name }}</td><td>{{ c.ip }}</td></tr>
+<tr><td>{{ c.created_at|dt }}</td><td>{{ c.rd_id }}</td><td>{{ _(c.action or "") }}</td><td>{{ c.peer_id }} {{ c.peer_name }}</td><td>{{ c.ip }}</td></tr>
 {% else %}<tr><td colspan="5" class="muted">{{ _("No events yet.") }}</td></tr>{% endfor %}
 </table>
 {% endblock %}
