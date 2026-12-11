@@ -5,11 +5,10 @@ import json
 from datetime import timedelta
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Form, HTTPException, Request
-from fastapi.responses import Response
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from . import accounts, addressbook, client_config, i18n
+from . import accounts, addressbook, i18n
 from .mailer import normalize_email
 from .config import get_settings
 from .db import get_db, utcnow
@@ -402,33 +401,6 @@ def admin_log(request: Request, db: Session = Depends(get_db)):
 
 
 # ---------------------------------------------------------------- client / account
-
-@router.get("/client", dependencies=ADMIN)
-def client_page(request: Request, db: Session = Depends(get_db)):
-    cfg = client_config.server_config()   # reads the hbbs key file once
-    return render(request, "client.html", {
-        "public_link": client_config.public_url(),
-        "download_enabled": client_config.download_enabled(db),
-        "otp": client_config.current_otp(db),
-        "cfg": cfg, "config_string": client_config.encode(cfg), "key_ok": bool(cfg["key"]),
-    })
-
-
-@router.get("/client/" + client_config.ZIP_NAME, dependencies=ADMIN)
-def client_zip(request: Request, db: Session = Depends(get_db)):
-    audit(db, request, _me(request), "download_installer")
-    db.commit()
-    return Response(client_config.installer_zip(), media_type="application/zip",
-                    headers={"Content-Disposition": f'attachment; filename="{client_config.ZIP_NAME}"'})
-
-
-@router.post("/client/download", dependencies=ADMIN)
-def client_download_toggle(request: Request, enable: str = Form(""), db: Session = Depends(get_db)):
-    client_config.set_download_enabled(db, bool(enable))
-    audit(db, request, _me(request), "download_enabled" if enable else "download_disabled")
-    db.commit()
-    return redirect("/admin/client?m=" + ("dl_on" if enable else "dl_off"))
-
 
 @router.get("/password-change")
 def password_change_form(request: Request):

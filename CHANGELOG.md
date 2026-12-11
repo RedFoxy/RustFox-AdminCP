@@ -3,6 +3,23 @@
 Versions use the `YYYY.M.N` format: year, month and the release number within that month
 (e.g. `2026.12.1`, `2026.12.2`, then `2027.1.1`). To make a new release: `scripts/bump-version.sh "description"`.
 
+## 2026.12.14 (2026-12-11)
+
+- README: the public download section describes the OS-aware page (15-minute buttons, code kept when there is nothing to download), and the file delivery section explains the folder permission nginx or Apache needs (otherwise the Test fails with 404). Same hint in the nginx and Apache examples.
+
+## 2026.12.13 (2026-12-11)
+
+- Install client page: the published official version can now be deleted when the hosted mode isn't using it. The published rebuilt version stays protected because rebuilt clients get it when they check for updates; the table now says why a version can't be deleted.
+
+## 2026.12.12 (2026-12-11)
+
+- Install client page: the distribution modes that can't be chosen yet now say what to do first and link to the right section (official versions, or the upload form).
+
+## 2026.12.11 (2026-12-11)
+
+- Client distribution, update server and OS-aware download page. Under Install client you now choose how people get RustDesk: the official client from GitHub (as before), the official client hosted on the panel (checked against RustDesk's signature and checksums), or a client you rebuilt with rdgen. Clients are uploaded in the panel (up to 1 GiB, `CLIENT_UPLOAD_MAX_MB`) into a versions table where you publish, republish or delete versions. Rebuilt clients can update from the panel: it signs updates with its own ed25519 key (`UPDATE_KEY_FILE`) and shows the update link, public key and next version to enter in rdgen; the link and the key can be renewed. `/download` now shows the right file for the visitor's system. Large files can be sent by nginx (X-Accel-Redirect) or Apache (X-Sendfile) once a Test in the panel succeeds. New `deploy/apache2.conf.example`, nginx example with the upload limit and long timeouts, README section "Client distribution and updates" (also in Italian). Note: `proxy_read_timeout` moved out of `deploy/rustfox-admincp-proxy.conf` so locations can set their own; the default stays 60 s.
+- New RustFox logo: it is the favicon (also at `/favicon.ico`) and appears in the panel header and on the sign-in page.
+
 ## 2026.12.10 (2026-12-09)
 
 - README: Buy Me a Coffee button.

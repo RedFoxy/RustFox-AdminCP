@@ -12,6 +12,8 @@ os.environ.update({
     "PUBLIC_URL": "https://testserver",
     "ID_SERVER": "rustdesk.example.com",
     "KEY_FILE": os.path.join(_tmp, "id_ed25519.pub"),
+    "UPDATE_KEY_FILE": os.path.join(_tmp, "update-signing.key"),
+    "CLIENTS_DIR": os.path.join(_tmp, "clients"),
 })
 with open(os.environ["KEY_FILE"], "w") as f:
     f.write("TESTKEYabc123=\n")
@@ -31,6 +33,11 @@ DEV = {"id": "123456789", "uuid": "dXVpZA=="}   # a RustDesk device as the clien
 
 @pytest.fixture(autouse=True)
 def fresh_db(monkeypatch):
+    import shutil
+    if os.path.exists(os.environ["UPDATE_KEY_FILE"]):
+        os.remove(os.environ["UPDATE_KEY_FILE"])
+    shutil.rmtree(os.environ["CLIENTS_DIR"], ignore_errors=True)
+    os.makedirs(os.environ["CLIENTS_DIR"])
     eng = get_engine()
     Base.metadata.drop_all(eng)
     Base.metadata.create_all(eng)

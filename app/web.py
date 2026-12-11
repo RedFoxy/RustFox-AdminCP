@@ -165,6 +165,9 @@ async def check_csrf(request: Request, sess: AdminSession = Depends(admin_sessio
         form = await request.form()
         if not same_origin(request) or not consteq(str(form.get("csrf", "")), sess.csrf_token):
             raise HTTPException(403, "Invalid request (CSRF)")
+    elif request.method == "PUT":   # raw-body uploads send the token in a header
+        if not same_origin(request) or not consteq(request.headers.get("x-csrf-token", ""), sess.csrf_token):
+            raise HTTPException(403, "Invalid request (CSRF)")
     return sess
 
 
@@ -246,4 +249,15 @@ MESSAGES = {
     "lang": "Language changed.",
     "gmail_ok": "Gmail token saved.",
     "gmail_removed": "Gmail token removed.",
+    "client_uploaded": "File uploaded.",
+    "client_mode": "Distribution mode changed.",
+    "client_published": "Version published.",
+    "client_release_deleted": "Version deleted.",
+    "client_file_deleted": "File deleted.",
+    "client_token_rotated": "New update link created. Rebuild and redistribute your clients with it.",
+    "client_delivery_set": "File delivery changed.",
+    "client_delivery_tested": "The test passed. You can turn this delivery mode on now.",
+    "client_official_fetched": "The official version was downloaded and checked. Publish it when you are ready.",
+    "client_no_windows": "The published rebuilt version has no Windows file, so there is nothing to download for Windows. Upload one or publish another version.",
+    "client_key_rotated": "New update key created. Rebuild and redistribute your clients with it.",
 }

@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
 <title>{% block title %}RustFox AdminCP{% endblock %}</title>
+<link rel="icon" href="/static/logo.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/static/style.css">
 {% block head %}{% endblock %}
 </head>
@@ -26,7 +27,7 @@
 {%- endmacro %}
 {% if me and sess and sess.stage == "full" %}
 <header class="top">
-  <a class="brand" href="/admin/"><span class="mark" aria-hidden="true">RF</span>RustFox AdminCP</a>
+  <a class="brand" href="/admin/"><img class="mark" src="/static/logo.svg" alt="" width="28" height="28">RustFox AdminCP</a>
   <nav>
     <a href="/admin/devices"{% if here.startswith("/admin/devices") %} class="active"{% endif %}>{{ _("Devices") }}</a>
     <a href="/admin/ab"{% if here.startswith("/admin/ab") %} class="active"{% endif %}>{{ _("Address books") }}</a>

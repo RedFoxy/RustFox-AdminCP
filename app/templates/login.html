@@ -4,6 +4,7 @@
 {% block head %}{{ turnstile_script() }}{% endblock %}
 {% block mainclass %}narrow{% endblock %}
 {% block content %}
+<img class="logo" src="/static/logo.svg" alt="" width="72" height="72">
 <h1>RustFox AdminCP</h1>
 {% if test_keys %}<div class="banner err">{{ _("The captcha is in TEST mode. Set the Turnstile keys in Settings.") }}</div>{% endif %}
 <form method="post" action="/admin/login" class="card" autocomplete="on">

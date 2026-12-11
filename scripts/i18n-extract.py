@@ -17,7 +17,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 APP = ROOT / "app"
 LOCALES = APP / "locales"
-CALLS = {"_", "N_", "Text", "UserError", "AbError"}
+CALLS = {"_", "N_", "Text", "UserError", "AbError", "StoreError"}
 
 
 def from_python(path: Path) -> set[str]:

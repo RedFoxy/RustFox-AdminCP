@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 from .config import get_settings
 from .db import utcnow
 from .models import (
-    AdminSession, AuditAlarm, AuditConn, AuditFile, AuditNonce, EmailToken, LoginAttempt, PendingClientLogin, User,
+    AdminSession, AuditAlarm, AuditConn, AuditFile, AuditNonce, DownloadGrant, EmailToken, LoginAttempt, PendingClientLogin, User,
 )
 from .i18n import Text
 
@@ -164,6 +164,7 @@ def prune(db: Session) -> None:
     db.query(LoginAttempt).filter(LoginAttempt.created_at < now - timedelta(days=90)).delete()
     db.query(AuditNonce).filter(AuditNonce.created_at < now - timedelta(days=2)).delete()
     db.query(PendingClientLogin).filter(PendingClientLogin.created_at < now - timedelta(hours=1)).delete()
+    db.query(DownloadGrant).filter(DownloadGrant.expires_at < now).delete()
     db.query(AdminSession).filter(
         (AdminSession.created_at < now - timedelta(hours=s.admin_max_hours))
         | (AdminSession.last_seen < now - timedelta(minutes=s.admin_idle_minutes))

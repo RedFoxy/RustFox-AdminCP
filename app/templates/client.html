@@ -1,8 +1,30 @@
 {% extends "base.html" %}
+{% macro confirm_form(action, label, confirm, cls="small danger") -%}
+<form method="post" action="{{ action }}" data-confirm="{{ confirm }}" class="inline">{{ csrf_field() }}<button class="{{ cls }}">{{ label }}</button></form>
+{%- endmacro %}
+{% macro versions_table(kind, t) -%}
+{% if t.rows %}
+<table class="versions">
+<tr><th>{{ _("Version") }}</th>{% for c in t.cols %}<th>{{ platform_names[c[0]] }} {{ c[1] }} · {{ c[2] }}</th>{% endfor %}<th></th></tr>
+{% for row in t.rows %}{% set rel = row.rel %}
+<tr><td><code>{{ rel.version }}</code> {% if rel.published %}<span class="pill on" title="{{ _("Published") }}">●</span>{% endif %}</td>
+{% for f in row.cells %}<td>{% if f %}<span title="{{ f.file_name }} · {{ (f.size / 1048576)|round(1) }} MB · SHA-256 {{ f.sha256 }}">✓</span>
+ <form method="post" action="/admin/client/file/{{ f.id }}/delete" data-confirm="{{ _("Delete {file}?", file=f.file_name) }}{% if kind == "official" %} {{ _("Scripts already handed out that point to this file will stop working.") }}{% endif %}" class="inline">{{ csrf_field() }}<button class="small danger" title="{{ _("Delete file") }}" aria-label="{{ _("Delete file") }}">🗑</button></form>{% else %}—{% endif %}</td>{% endfor %}
+<td class="row">{% if not rel.published %}<form method="post" action="/admin/client/release/{{ rel.id }}/publish" class="inline">{{ csrf_field() }}<button class="small primary">{{ _("Publish") }}</button></form>{% endif %}
+{% if not rel.published or (kind == "official" and mode != "hosted") %}{{ confirm_form("/admin/client/release/" ~ rel.id ~ "/delete", _("Delete version"), _("Delete version {version} with all its files?", version=rel.version) ~ (" " ~ _("Scripts already handed out that point to these files will stop working.") if kind == "official" else "")) }}
+{% elif kind == "official" %}<span class="muted small">{{ _("In use by the hosted mode") }}</span>
+{% else %}<span class="muted small">{{ _("Sent to clients that check for updates") }}</span>{% endif %}</td></tr>
+{% endfor %}
+</table>
+<p class="muted small">● {{ _("Published") }}</p>
+{% else %}<p class="muted">{{ _("Nothing uploaded yet.") }}</p>{% endif %}
+{%- endmacro %}
 {% block content %}
 <h1>{{ _("Install RustDesk on the computers you support") }}</h1>
 {% if not key_ok %}<div class="banner err">{{ _("Can't read the server public key ({path}). Check the volume in docker-compose.", path=settings().key_file) }}</div>{% endif %}
-<p>{{ _("This uses the official, signed RustDesk client, so Windows and macOS don't block it and updates come signed from GitHub. The settings for your server are applied after installation.") }}</p>
+{% if mode == "custom" %}<p>{{ _("This uses the client you rebuilt with rdgen, with your server's settings already built in. Windows files are sent in a zip.") }}</p>
+{% elif mode == "hosted" %}<p>{{ _("This uses the official, signed RustDesk client, kept on this panel, so Windows and macOS don't block it. The settings for your server are applied after installation.") }}</p>
+{% else %}<p>{{ _("This uses the official, signed RustDesk client, so Windows and macOS don't block it and updates come signed from GitHub. The settings for your server are applied after installation.") }}</p>{% endif %}
 <div class="grid2">
 <div class="card">
   <h3>Windows</h3>
@@ -13,10 +35,16 @@
   {% endif %}
   <ol>
     <li>{{ _("The person opens the page, enters the code and downloads {file}.", file=paths.zip) }} <a href="/admin/client/{{ paths.zip }}">{{ _("Or download it yourself and send it to them.") }}</a></li>
+    {% if mode == "custom" %}
+    <li>{{ _("They extract the archive, double-click the file inside and confirm the administrator prompt.") }}</li>
+    <li>{{ _("RustDesk starts with your server's settings already built in. Its ID is shown in the main window.") }}</li>
+    {% else %}
     <li>{{ _("They extract the archive, double-click {file} and confirm the administrator prompt.", file=paths.script) }}</li>
-    <li>{{ _("The script downloads the latest version from GitHub, checks its digital signature, installs it and sets it up. At the end it shows the computer's ID.") }}</li>
+    {% if mode == "hosted" %}<li>{{ _("The script takes the version kept on this panel, checks its hash and digital signature, installs it and sets it up. At the end it shows the computer's ID.") }}</li>
+    {% else %}<li>{{ _("The script downloads the latest version from GitHub, checks its digital signature, installs it and sets it up. At the end it shows the computer's ID.") }}</li>{% endif %}
+    {% endif %}
   </ol>
-  <p class="muted">{{ _("If RustDesk is already installed, the script only applies the settings.") }}</p>
+  {% if mode != "custom" %}<p class="muted">{{ _("If RustDesk is already installed, the script only applies the settings.") }}</p>{% endif %}
   <form method="post" action="/admin/client/download" class="row">
     {{ csrf_field() }}
     {% if download_enabled %}<button class="small danger">{{ _("Turn off public download") }}</button>
@@ -25,12 +53,21 @@
 </div>
 <div class="card">
   <h3>macOS</h3>
+  {% if mode != "official" %}
+  <ol>
+    <li>{{ _("Send them the download page above. If you uploaded a .dmg for this mode, it is listed there. Drag RustDesk into Applications.") }}</li>
+    <li>{{ _("Open RustDesk and grant the permissions it asks for (Accessibility, Screen Recording).") }}</li>
+    {% if mode == "hosted" %}<li>{{ _("Copy the string below to the clipboard.") }}</li>
+    <li>{{ _("In RustDesk: Settings → Network → Unlock →") }} <b>{{ _("Import server config") }}</b>.</li>{% endif %}
+  </ol>
+  {% else %}
   <ol>
     <li>{{ _("Download the Mac .dmg from") }} <a href="https://github.com/rustdesk/rustdesk/releases/latest" rel="noreferrer" target="_blank">github.com/rustdesk/rustdesk/releases</a> {{ _("(aarch64 for Apple Silicon Macs, x86_64 for Intel Macs) and drag RustDesk into Applications.") }}</li>
     <li>{{ _("Open RustDesk and grant the permissions it asks for (Accessibility, Screen Recording).") }}</li>
     <li>{{ _("Copy the string below to the clipboard.") }}</li>
     <li>{{ _("In RustDesk: Settings → Network → Unlock →") }} <b>{{ _("Import server config") }}</b>.</li>
   </ol>
+  {% endif %}
 </div>
 </div>
 <h2>{{ _("Configuration string") }}</h2>
@@ -44,4 +81,107 @@
 <tr><th>{{ _("Key") }}</th><td><code>{{ cfg.key }}</code></td></tr>
 </table>
 <p class="muted">{{ _("Once it's set up, you can sign in from the client (account menu) with a user created here. The address book and groups sync, and the device shows up in the list with its user.") }}</p>
+
+<h2 id="mode">{{ _("How people get the client") }}</h2>
+<p class="muted">{{ _("This choice applies to the public download page and to the archive you download from here.") }}</p>
+<form method="post" action="/admin/client/mode" class="card modes">
+  {{ csrf_field() }}
+  <label><input type="radio" name="mode" value="official"{% if mode == "official" %} checked{% endif %}> <b>{{ _("Official client from GitHub") }}</b><br>
+    <span class="muted small">{{ _("The default. The script downloads the latest signed release straight from GitHub.") }}</span></label>
+  <label><input type="radio" name="mode" value="hosted"{% if mode == "hosted" %} checked{% endif %}{% if not has_official %} disabled{% endif %}> <b>{{ _("Official client hosted on this panel") }}</b><br>
+    <span class="muted small">{{ _("The script gets the file from this panel instead of GitHub, and checks its hash and signature before installing.") }}</span>
+    {% if not has_official %}<span class="small unlock">{{ _("Not available yet: first download the official client from GitHub and publish it.") }} <a href="#official-versions">{{ _("Go to the official versions") }} ↓</a></span>{% endif %}</label>
+  <label><input type="radio" name="mode" value="custom"{% if mode == "custom" %} checked{% endif %}{% if not has_custom %} disabled{% endif %}> <b>{{ _("Rebuilt client") }}</b><br>
+    <span class="muted small">{{ _("People download the client you built with rdgen. Windows files come in a zip, the other systems as they are.") }}</span>
+    {% if not has_custom %}<span class="small unlock">{{ _("Not available yet: first upload a client you built with rdgen and publish it.") }} <a href="#upload">{{ _("Go to the upload form") }} ↓</a></span>{% endif %}</label>
+  <p class="small warn-text">{{ _("Heads up for rebuilt clients: if the .exe isn't code-signed, Windows SmartScreen will warn people who download it by hand. Signing the files is up to you.") }}</p>
+  <button class="primary">{{ _("Use this mode") }}</button>
+</form>
+
+<h2 id="upload">{{ _("Upload a client") }}</h2>
+<form id="upload-form" class="card" data-csrf="{{ csrf }}" data-next="{{ next_hint }}" data-max-mb="{{ max_mb }}"
+  data-msg-413="{{ _("The proxy in front of the panel refused the file because it is too big. Raise its upload limit (client_max_body_size in nginx) and try again.") }}"
+  data-msg-fail="{{ _("The upload failed. Check your connection and try again.") }}"
+  data-msg-done="{{ _("Uploaded.") }}" data-readme-text="{{ _("How to raise the limit") }}"
+  data-readme-url="https://github.com/RedFoxy/RustFox-AdminCP#client-distribution-and-updates">
+  <div class="grid2">
+    <div>
+      <label for="up-file">{{ _("File") }}</label><input id="up-file" type="file" required>
+      <label for="up-kind">{{ _("Type") }}</label>
+      <select id="up-kind"><option value="official">{{ _("Official client") }}</option><option value="custom">{{ _("Rebuilt client") }}</option></select>
+      <label for="up-version">{{ _("Version") }}</label><input id="up-version" type="text" placeholder="1.5.5+001" autocomplete="off" required>
+      <p class="muted small" id="up-version-help">{{ _("Rebuilt clients need a build number (1.5.5+001), and it has to be exactly the one you typed in rdgen as app_version. Official ones look like 1.5.5.") }}</p>
+    </div>
+    <div>
+      <label for="up-platform">{{ _("System") }}</label>
+      <select id="up-platform">{% for p in platforms %}<option value="{{ p }}">{{ platform_names[p] }}</option>{% endfor %}</select>
+      <label for="up-arch">{{ _("Architecture") }}</label>
+      <select id="up-arch">{% for a in archs %}<option value="{{ a }}">{{ a }}</option>{% endfor %}</select>
+      <label for="up-format">{{ _("Format") }}</label>
+      <select id="up-format">{% for f in formats %}<option value="{{ f }}">{{ "AppImage" if f == "appimage" else f }}</option>{% endfor %}</select>
+      <p class="muted small">{{ _("System, architecture and format are guessed from the file name. Correct them if they're wrong. The upload limit is {mb} MB.", mb=max_mb) }}</p>
+    </div>
+  </div>
+  <div class="row"><button class="primary" id="up-go" type="submit">{{ _("Upload") }}</button>
+    <progress id="up-bar" max="100" value="0" hidden></progress> <span id="up-status" class="small" role="status"></span></div>
+</form>
+
+<h2 id="versions">{{ _("Versions") }}</h2>
+<h3>{{ _("Rebuilt") }}</h3>
+{{ versions_table("custom", tables.custom) }}
+<h3 id="official-versions">{{ _("Official") }}</h3>
+{% if official_notice %}<p class="official-notice banner warn">{{ _("RustDesk {version} is out on GitHub. Download it here to host it on this panel.", version=official_notice) }}</p>{% endif %}
+<form method="post" action="/admin/client/official/fetch" class="inline">{{ csrf_field() }}<button class="small">{{ _("Download the latest version from GitHub") }}</button></form>
+<span class="muted small">{{ _("The files are checked against RustDesk's signature and checksums. Nothing is published until you do it.") }}</span>
+{{ versions_table("official", tables.official) }}
+<p class="muted small">{{ _("Hover over a ✓ to see the file's size and SHA-256. The published rebuilt version can't be deleted until you publish another one, and neither can the official one while the hosted mode uses it. You can go back to an earlier version by publishing it again.") }}</p>
+
+<h2 id="updates">{{ _("Update server") }}</h2>
+<div class="card">
+  {% if update_problem == "port" %}
+  <p class="banner warn">{{ _("PUBLIC_URL ({url}) has a port in it. The RustDesk client rejects update addresses with a port, so the update server can't be used. Serve the panel on the standard HTTPS port and change PUBLIC_URL.", url=public_url_setting) }}</p>
+  {% elif update_problem %}
+  <p class="banner warn">{{ _("PUBLIC_URL ({url}) doesn't use HTTPS. The update server needs an https:// address without a port. Change PUBLIC_URL and restart the panel.", url=public_url_setting) }}</p>
+  {% else %}
+  <p class="muted">{{ _("Rebuilt clients can look for updates here instead of on GitHub. Put these values in rdgen when you build them.") }}</p>
+  <table>
+  <tr><th>{{ _("Custom URL for downloading updates") }}</th><td><code>{{ update_url }}</code></td></tr>
+  <tr><th>{{ _("Update public key (update_public_key)") }}</th><td><code>{{ update_key }}</code></td></tr>
+  <tr><th>{{ _("Next version to enter in rdgen") }}</th><td>{% for v in next_versions %}<code>{{ v }}</code>{% if not loop.last %}, {% endif %}{% endfor %}
+    {% if not next_hint %}<span class="muted small">{{ _("Replace X.Y.Z with the RustDesk version you are building.") }}</span>{% endif %}</td></tr>
+  <tr><th>{{ _("ID server") }} / {{ _("Relay server") }}</th><td><code>{{ cfg.host }}</code> / <code>{{ cfg.relay }}</code></td></tr>
+  <tr><th>{{ _("API server") }}</th><td><code>{{ cfg.api }}</code></td></tr>
+  <tr><th>{{ _("Key") }}</th><td><code>{{ cfg.key }}</code></td></tr>
+  </table>
+  <p class="small warn-text">{{ _("Anyone who knows the update link can download the files under it, so don't build a permanent password into the clients.") }}</p>
+  <div class="row">
+    {{ confirm_form("/admin/client/update-token/rotate", _("Create a new update link"), _("Create a new update link? Clients already built keep looking at the old one, so you'll need to rebuild and redistribute them.")) }}
+    {{ confirm_form("/admin/client/update-key/rotate", _("Create a new update key"), _("Create a new update key? Clients already built won't trust the new signatures, so you'll need to rebuild and redistribute them.")) }}
+  </div>
+  {% endif %}
+</div>
+
+<h2 id="delivery">{{ _("File delivery") }}</h2>
+<form method="post" action="/admin/client/delivery" class="card">
+  {{ csrf_field() }}
+  <p class="muted">{{ _("By default the panel sends the files itself. Behind nginx or Apache, the web server can send them instead, which is lighter on the panel for big files. Turn it on only after a successful test.") }}</p>
+  <p>{{ _("Currently in use:") }} <b>{% if delivery_mode == "nginx" %}nginx (X-Accel-Redirect){% elif delivery_mode == "apache" %}Apache (X-Sendfile){% else %}{{ _("the panel") }}{% endif %}</b></p>
+  <label for="dl-mode">{{ _("Delivery") }}</label>
+  <select id="dl-mode" name="mode">
+    <option value="panel"{% if delivery_mode == "panel" %} selected{% endif %}>{{ _("The panel (default)") }}</option>
+    <option value="nginx"{% if delivery_mode == "nginx" %} selected{% endif %}>nginx (X-Accel-Redirect)</option>
+    <option value="apache"{% if delivery_mode == "apache" %} selected{% endif %}>Apache (X-Sendfile)</option>
+  </select>
+  <label for="dl-nginx">{{ _("nginx internal location") }}</label>
+  <input id="dl-nginx" name="nginx_prefix" value="{{ nginx_prefix }}" autocomplete="off">
+  <p class="muted small">{{ _("It must start and end with a slash and point to the clients folder in an internal location.") }}</p>
+  <label for="dl-apache">{{ _("Apache: path of the clients folder on the host") }}</label>
+  <input id="dl-apache" name="apache_dir" value="{{ apache_dir }}" placeholder="/opt/rustfox-admincp/data/clients" autocomplete="off">
+  <div class="row">
+    <button class="primary">{{ _("Use this delivery") }}</button>
+    <button class="small" formaction="/admin/client/delivery/test" title="{{ _("Creates a random test file and requests it through the public address") }}">{{ _("Test") }}</button>
+  </div>
+  <p class="small warn-text">{{ _("The panel can't notice if delivery through the proxy stops working after you turn it on. Run the test again after every change to the proxy configuration.") }}</p>
+</form>
+<script src="/static/client-upload.js" defer></script>
 {% endblock %}

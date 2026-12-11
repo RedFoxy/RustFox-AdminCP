@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Download RustDesk") }}{% endblock %}
+{% block mainclass %}narrow{% endblock %}
+{% block content %}
+<h1>{{ _("Download RustDesk") }}</h1>
+{% if expired %}
+<div class="card"><p>{{ _("This link has expired. Ask the person helping you for a new code and try again.") }}</p>
+  <p><a href="{{ paths.download }}">{{ _("Enter a new code") }}</a></p></div>
+{% elif not offers %}
+<div class="card"><p>{{ _("There is nothing to download right now. Ask the person helping you to check the setup and give you a new code.") }}</p></div>
+{% else %}
+<div class="card" id="downloads"{% if auto %} data-auto="{{ auto }}"{% endif %}>
+  {% if auto %}
+  <p>{{ _("The download for {system} has started. If it doesn't start, or you need another system, pick one below.", system=system) }}</p>
+  {% else %}
+  <p>{{ _("Pick the download you need.") }}</p>
+  {% endif %}
+  <p class="row">
+    {% for o in offers %}<a class="button" href="{{ o.url }}"{% if o.kind == "github" %} target="_blank" rel="noopener noreferrer"{% endif %}>{{ o.label }}</a> {% endfor %}
+  </p>
+  <p class="muted">{{ _("The links stay valid for {minutes} minutes.", minutes=minutes) }}</p>
+</div>
+{% if has_script %}
+<div class="card muted"><p>{{ _("On Windows, extract the zip, double-click {file} and accept the administrator prompt. If Windows shows a warning, choose \"More info\" and then \"Run anyway\".", file=script) }}</p></div>
+{% elif has_zip %}
+<div class="card muted"><p>{{ _("On Windows, extract the zip, double-click the file inside and accept the administrator prompt. If Windows shows a warning, choose \"More info\" and then \"Run anyway\".") }}</p></div>
+{% endif %}
+{% if config %}
+<div class="card">
+  <h3>{{ _("Server configuration") }}</h3>
+  {% if has_github %}<p>{{ _("The GitHub buttons open the official RustDesk releases page, where you choose and download the file for your system.") }}</p>{% endif %}
+  <p>{{ _("On macOS, Linux and Android, copy this text, then in RustDesk open Settings, Network, and choose Import server config.") }}</p>
+  <pre>{{ config_string }}</pre>
+</div>
+{% endif %}
+<script src="/static/download.js" defer></script>
+{% endif %}
+{% endblock %}

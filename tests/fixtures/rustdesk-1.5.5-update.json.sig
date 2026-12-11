@@ -1,0 +1,1 @@
+{"algorithm":"ed25519","key_id":"2026-ed25519-main","schema_version":1,"signature":"CWfiSqDgJ5+0I2MSOVVbsFlEqD998WK9N5ZGzulvLoClvsH813rU1Xn0N0cK1FIMD1LfKk6Jwoh+iIuvLVNYBg=="}

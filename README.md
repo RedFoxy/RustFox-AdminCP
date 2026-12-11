@@ -87,8 +87,9 @@ These come from a demo install filled with made-up users, devices and addresses.
 - A working RustDesk server (hbbs/hbbr) on the same machine. RustFox AdminCP reads the `id_ed25519.pub`
   key that hbbs creates on its first start. Clients signed in to an account need the patched hbbs in
   [hbbs/](hbbs/README.md) (or RustDesk Server Pro), see [below](#signed-in-clients-and-the-server-key).
-- A domain name with an HTTPS certificate, and a reverse proxy in front of the panel. There's an nginx
-  example in [deploy/nginx.conf.example](deploy/nginx.conf.example).
+- A domain name with an HTTPS certificate, and a reverse proxy in front of the panel. There are nginx
+  and Apache examples in [deploy/nginx.conf.example](deploy/nginx.conf.example) and
+  [deploy/apache2.conf.example](deploy/apache2.conf.example).
 - Optional but recommended: a way to send email (any SMTP server, a mail server on the same machine, or a
   Gmail account) and free Cloudflare Turnstile keys for the captcha.
 
@@ -195,10 +196,13 @@ Email can go out three ways, chosen in Settings:
 
 ### Public download
 
-People who get the 6-digit code shown under Install client can download `install-rustdesk.zip` from
-`/download`. The code changes every 10 minutes and after each successful download. The page is protected by
-Turnstile and by IP blocking, and you can turn it on and off from the panel. The script downloads the
-official client from GitHub, checks its digital signature, installs it and connects it to your server.
+People who get the 6-digit code shown under Install client can download RustDesk from `/download`. After the
+code, the download for their system starts on its own (on Windows, `install-rustdesk.zip` with the script that
+installs the client and connects it to your server), and buttons for the other systems stay on the page for 15
+minutes. iPhone and iPad get only the buttons. The code changes every 10 minutes and after each successful
+download; if there is nothing to download yet, the code isn't used up. The page is protected by Turnstile and by
+IP blocking, and you can turn it on and off from the panel. Where the client comes from (GitHub, your server, or
+a rebuilt one) is chosen as described in [Client distribution and updates](#client-distribution-and-updates).
 
 ### Settings
 
@@ -317,6 +321,90 @@ You have two options.
    version is out and whether the patch still applies to it, so you can run it from cron. All the details
    are in [hbbs/README.md](hbbs/README.md).
 
+## Client distribution and updates
+
+Under Install client in the panel you choose how people get RustDesk. The choice applies to the public
+`/download` page (which shows the right file for the visitor's system, after the 6-digit code) and to the
+archive you download from the panel:
+
+1. **Official client from GitHub** (default). The script downloads the latest signed release from GitHub.
+2. **Official client hosted on this panel.** The script gets the file from your server instead, and checks its
+   hash and signature before installing. Use "Download the latest version from GitHub" in the Versions table to
+   fetch it: the files are checked against RustDesk's signature and checksums, and nothing is published until
+   you publish it.
+3. **Rebuilt client.** People download the client you compiled with
+   [rdgen](https://github.com/bryangerlach/rdgen). Windows files come in a zip, the other systems as they are.
+   If the .exe isn't code-signed, SmartScreen will warn people who download it by hand.
+
+A mode can only be switched on once there is something published for it.
+
+### Uploading and versions
+
+"Upload a client" takes a file, whether it is official or rebuilt, a version, and the system, architecture and
+format (guessed from the file name, so check them). Rebuilt clients need a build number (`1.5.5+001`), and it
+must be exactly what you typed in rdgen as `app_version`. Official ones look like `1.5.5`. The Versions table
+shows what is uploaded for each version and system. Publish a version to make it the current one, and publish
+an older one again to go back. The published rebuilt version can't be deleted until you publish another one,
+since rebuilt clients get it when they check for updates. The published official version can be deleted, except
+while the "hosted on this panel" mode uses it. A file already uploaded for a version can't be uploaded again.
+
+The upload limit is 1 GiB. To change it, set `CLIENT_UPLOAD_MAX_MB`, and raise the limit of your reverse proxy
+as well (see the examples below). With the default nginx settings you'd get "413 Request Entity Too Large".
+
+### Update server for rebuilt clients
+
+Clients built with rdgen can look for updates on your server instead of GitHub. Under Update server the panel
+shows what to enter in rdgen:
+
+| In rdgen | Value |
+| --- | --- |
+| Custom URL for downloading updates | the update link (`https://<your-domain>/updates/<token>`) |
+| `update_public_key` | the update public key shown in the panel |
+| `app_version` | the next version suggested by the panel (`X.Y.Z+NNN`) |
+| ID server, relay server, API server, key | the values shown in the panel |
+
+Updates are signed with a key the panel creates on first use (`UPDATE_KEY_FILE`, `/data/update-signing.key`).
+The private key never leaves the server. A client only installs updates signed with the matching public key
+it was built with.
+
+> [!WARNING]
+> Anyone who knows the update link can download the files under it. Don't build a permanent password into the
+> clients. "Create a new update link" and "Create a new update key" lock out the clients already built, so
+> you'd have to rebuild and redistribute them.
+
+### Behind nginx or Apache
+
+By default the panel sends the files itself, and nothing special is needed except the upload limit. These
+settings go in the proxy, and the examples have them:
+
+- an upload limit of 1 GiB and a long timeout on `/admin/client/upload`, with request buffering off in nginx;
+- a long timeout (600 s) on `/admin/client/official/fetch`, which downloads about 150 MB while you wait;
+- `/updates/` has its own rate limit zone (`rfadmin_updates`, with a larger burst), because many computers behind
+  one NAT address check for updates at about the same time;
+- `/updates/`, `/download/file/`, `/clients/official/` and `/clients/probe/` go through like everything else.
+
+To make the web server send the big files instead of the panel, uncomment the internal location in
+[deploy/nginx.conf.example](deploy/nginx.conf.example) (`/rustfox-clients-internal/`), or the `XSendFile` block
+in [deploy/apache2.conf.example](deploy/apache2.conf.example) (needs `mod_xsendfile`), then choose it under
+File delivery and press "Test". The panel switches it on only if the test works, and it can't notice later if
+the proxy stops doing it, so run the test again after any change to the proxy. The Apache example hasn't been
+tried on every setup: X-Sendfile behind `mod_proxy` depends on your Apache, so rely on the Test button, and if it
+fails, stay on "The panel".
+
+The web server must also be able to read the files. The `data` folder belongs to the container's user and is
+closed to everyone else (mode 700), so nginx (`www-data`) gets a 404 and the Test fails. Let the web server's
+group through without being able to list the folder:
+
+```bash
+chgrp www-data /opt/rustfox-admincp/data && chmod 710 /opt/rustfox-admincp/data
+```
+
+The files under `data/clients` are already readable; the update signing key stays mode 600 and the internal
+location can't be reached from outside. On Apache the group is usually `www-data` as well.
+
+Settings in `.env`: `CLIENTS_DIR` (where uploaded files live, `/data/clients`), `UPDATE_KEY_FILE` and
+`CLIENT_UPLOAD_MAX_MB`.
+
 ## Commands
 
 ```bash
@@ -330,8 +418,9 @@ docker compose exec api python -m app.cli reset-settings           # back to the
 docker build --target test -t rustfox-admincp:test . && docker run --rm rustfox-admincp:test python -m pytest -q -c tests/pytest.ini tests
 ```
 
-Back up the `data/` folder: it holds everything (the SQLite database and the Gmail token, if you use one).
-Like `.env`, it must never be published.
+Back up the `data/` folder: it holds everything (the SQLite database, the Gmail token if you use one,
+`update-signing.key` and the `clients/` folder with the uploaded installers). If you lose the update key,
+every rebuilt client has to be rebuilt and distributed again. Like `.env`, it must never be published.
 
 ## Versions and updates
 
@@ -348,6 +437,9 @@ The RustDesk client checks for updates only on `api.rustdesk.com` and downloads 
 This can't be configured (see §14 of the [protocol notes](docs/rustdesk-api-protocol.md)). That's why the
 installer uses the official signed client and applies the configuration afterwards: updates stay automatic
 and signed.
+
+Clients you rebuild with rdgen are different: they can look for updates on this panel. See
+[Client distribution and updates](#client-distribution-and-updates).
 
 ## License
 

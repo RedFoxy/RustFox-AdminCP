@@ -10,7 +10,9 @@ import json
 import secrets
 import time
 import zipfile
+from urllib.parse import quote
 
+from . import client_store
 from .config import get_settings
 from .i18n import N_, default_language, translator
 from .settings_store import get_value as _get, put_value as _put
@@ -37,7 +39,7 @@ def config_string() -> str:
     return encode(server_config())
 
 
-_PS1 = r"""# Installs RustDesk (official signed build) and connects it to the server __HOST__
+_PS1_HEAD = r"""# Installs RustDesk (official signed build) and connects it to the server __HOST__
 # Based on the official deployment script (rustdesk.com/docs, client-deployment).
 $ErrorActionPreference = 'Stop'
 $log = Join-Path $env:TEMP 'install-rustdesk.log'
@@ -48,13 +50,25 @@ try {
   $dir = Join-Path $env:ProgramFiles 'RustDesk'
   $exe = Join-Path $dir 'rustdesk.exe'
   if (-not (Test-Path $exe)) {
-    Write-Host '__T_DOWNLOADING__'
+"""
+
+_PS1_DOWNLOAD_GITHUB = r"""    Write-Host '__T_DOWNLOADING__'
     $rel = Invoke-RestMethod -UseBasicParsing 'https://api.github.com/repos/rustdesk/rustdesk/releases/latest'
     $asset = $rel.assets | Where-Object { $_.name -match '^rustdesk-[0-9.]+-x86_64\.exe$' } | Select-Object -First 1
     if (-not $asset) { throw '__T_NO_ASSET__' }
     $tmp = Join-Path $env:TEMP $asset.name
     Invoke-WebRequest -UseBasicParsing $asset.browser_download_url -OutFile $tmp
-    $sig = Get-AuthenticodeSignature $tmp
+"""
+
+_PS1_DOWNLOAD_HOSTED = r"""    Write-Host '__T_DOWNLOADING_HOSTED__'
+    $url = '__URL__'
+    $sha = '__SHA__'
+    $tmp = Join-Path $env:TEMP ([IO.Path]::GetFileName($url))
+    Invoke-WebRequest -UseBasicParsing $url -OutFile $tmp
+    if ((Get-FileHash $tmp -Algorithm SHA256).Hash -ne $sha) { Remove-Item $tmp; throw '__T_BAD_HASH__' }
+"""
+
+_PS1_TAIL = r"""    $sig = Get-AuthenticodeSignature $tmp
     if ($sig.Status -ne 'Valid') { Remove-Item $tmp; throw ('__T_BAD_SIG__ ' + $sig.Status) }
     Write-Host ('__T_GOOD_SIG__ ' + $sig.SignerCertificate.Subject)
     Write-Host '__T_INSTALLING__'
@@ -97,9 +111,14 @@ try {
 Read-Host '__T_PRESS_ENTER__'
 """
 
+_PS1 = _PS1_HEAD + _PS1_DOWNLOAD_GITHUB + _PS1_TAIL
+_PS1_HOSTED = _PS1_HEAD + _PS1_DOWNLOAD_HOSTED + _PS1_TAIL
+
 # Installer messages, written in the site's default language (the person installing usually has no account).
 _PS1_TEXTS = {
     "DOWNLOADING": N_("Downloading RustDesk from GitHub..."),
+    "DOWNLOADING_HOSTED": N_("Downloading RustDesk from the support server..."),
+    "BAD_HASH": N_("The downloaded file is damaged or not the expected one"),
     "NO_ASSET": N_("Installer not found in the release"),
     "BAD_SIG": N_("Invalid digital signature:"),
     "GOOD_SIG": N_("Valid signature:"),
@@ -121,18 +140,20 @@ def _ps_quote(text: str) -> str:
     return text.replace("'", "''").replace("‘", "''").replace("’", "''")
 
 
-def windows_ps1() -> str:
+def windows_ps1(hosted: tuple[str, str] | None = None) -> str:
+    """The installer script. `hosted` is (url, sha256) of the official exe served by the panel."""
     _ = translator(default_language())
-    out = _PS1.replace("__CFG__", config_string()).replace("__HOST__", get_settings().id_server)
+    out = (_PS1 if hosted is None else _PS1_HOSTED.replace("__URL__", _ps_quote(hosted[0]))
+           .replace("__SHA__", _ps_quote(hosted[1]))).replace("__CFG__", config_string()).replace("__HOST__", get_settings().id_server)
     for key, msg in _PS1_TEXTS.items():
         out = out.replace(f"__T_{key}__", _ps_quote(_(msg)))
     return out
 
 
-def windows_script() -> str:
+def windows_script(hosted: tuple[str, str] | None = None) -> str:
     """A .cmd file that elevates itself and runs the encoded PowerShell script (no policy changes needed)."""
     # compact (no comments/indentation): a cmd.exe line is limited to 8191 characters
-    compact = "\n".join(ln.strip() for ln in windows_ps1().splitlines()
+    compact = "\n".join(ln.strip() for ln in windows_ps1(hosted).splitlines()
                          if ln.strip() and not ln.strip().startswith("#"))
     enc = base64.b64encode(compact.encode("utf-16-le")).decode()
     return (
@@ -146,7 +167,7 @@ def windows_script() -> str:
 SCRIPT_NAME = "install-rustdesk.cmd"
 
 
-def readme_text() -> str:
+def readme_text(hosted: bool = False) -> str:
     _ = translator(default_language())
     lines = [
         _("Installing RustDesk for remote support"),
@@ -154,8 +175,11 @@ def readme_text() -> str:
         "",
         "1. " + _("Extract this archive (right click -> Extract all)."),
         "2. " + _("Double-click {file} and accept the administrator prompt.", file=SCRIPT_NAME),
-        "3. " + _("The script downloads the official RustDesk from GitHub, checks its digital signature, "
-                  "installs it and connects it to the server {host}.", host=get_settings().id_server),
+        "3. " + (_("The script downloads the official RustDesk from the support server, checks its checksum and "
+                   "digital signature, installs it and connects it to the server {host}.",
+                   host=get_settings().id_server) if hosted else
+                 _("The script downloads the official RustDesk from GitHub, checks its digital signature, "
+                   "installs it and connects it to the server {host}.", host=get_settings().id_server)),
         "4. " + _("When it's done, tell the person helping you the ID it shows."),
         "",
     ]
@@ -165,11 +189,22 @@ def readme_text() -> str:
 ZIP_NAME = "install-rustdesk.zip"
 
 
-def installer_zip() -> bytes:
+def hosted_source(db) -> tuple[str, str]:
+    """(url, sha256) of the Windows x86_64 exe in the published official release."""
+    rel = client_store.published(db, "official")
+    f = next((x for x in rel.files if (x.platform, x.arch, x.format) == ("windows", "x86_64", "exe")),
+             None) if rel else None
+    if f is None:
+        raise client_store.StoreError("The published official release needs a Windows x86_64 exe file for this mode.")
+    return f"{get_settings().public_url.rstrip('/')}/clients/official/{quote(rel.version)}/{quote(f.file_name)}", f.sha256
+
+
+def installer_zip(db=None, mode: str = "official") -> bytes:
+    hosted = hosted_source(db) if mode == "hosted" else None
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr(SCRIPT_NAME, windows_script())
-        z.writestr("README.txt", "\ufeff" + readme_text())  # BOM so Notepad opens it as UTF-8
+        z.writestr(SCRIPT_NAME, windows_script(hosted))
+        z.writestr("README.txt", "\ufeff" + readme_text(hosted is not None))  # BOM so Notepad opens it as UTF-8
     return buf.getvalue()
 
 
@@ -208,7 +243,8 @@ def current_otp(db, now: float | None = None) -> tuple[str, int]:
     return _code(secret, step, _get(db, GEN_KEY)), OTP_PERIOD - int(now) % OTP_PERIOD
 
 
-def check_and_consume_otp(db, code: str, now: float | None = None) -> bool:
+def otp_valid(db, code: str, now: float | None = None) -> bool:
+    """True when the code is the current (or previous) one. Doesn't use it up."""
     secret = _get(db, SECRET_KEY)
     code = "".join(ch for ch in (code or "") if ch.isdigit())
     if not secret or len(code) != 6:
@@ -216,10 +252,14 @@ def check_and_consume_otp(db, code: str, now: float | None = None) -> bool:
     now = time.time() if now is None else now
     step = int(now) // OTP_PERIOD
     gen = _get(db, GEN_KEY)
-    if any(hmac.compare_digest(_code(secret, st, gen), code) for st in (step, step - 1)):
-        _put(db, GEN_KEY, str(int(gen or "0") + 1))  # single use: the code changes right away
-        return True
-    return False
+    return any(hmac.compare_digest(_code(secret, st, gen), code) for st in (step, step - 1))
+
+
+def check_and_consume_otp(db, code: str, now: float | None = None) -> bool:
+    if not otp_valid(db, code, now):
+        return False
+    _put(db, GEN_KEY, str(int(_get(db, GEN_KEY) or "0") + 1))  # single use: the code changes right away
+    return True
 
 
 def public_url() -> str:

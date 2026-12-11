@@ -3,6 +3,8 @@
 # to /etc/nginx/snippets/ (if you change LISTEN_PORT in .env, update proxy_pass there too).
 limit_req_zone $binary_remote_addr zone=rfadmin_login:10m rate=10r/m;
 limit_req_zone $binary_remote_addr zone=rfadmin_api:10m   rate=20r/s;
+# update checks: many PCs behind one NAT address ask at about the same time
+limit_req_zone $binary_remote_addr zone=rfadmin_updates:10m rate=20r/s;
 
 server {
   listen 80;
@@ -33,6 +35,36 @@ server {
     # allow 203.0.113.10; deny all;
     location = /admin/login { limit_req zone=rfadmin_login burst=5 nodelay; include snippets/rustfox-admincp-proxy.conf; }
     location ^~ /admin/2fa  { limit_req zone=rfadmin_login burst=5 nodelay; include snippets/rustfox-admincp-proxy.conf; }
+    # Uploading a client (up to CLIENT_UPLOAD_MAX_MB, 1 GiB by default) and downloading the official one
+    # from GitHub (about 150 MB, done while the request waits) both need a big body and a long timeout.
+    # proxy_read_timeout is not in the snippet, so these blocks can set it themselves.
+    location = /admin/client/upload {
+      client_max_body_size 1g;
+      proxy_request_buffering off;
+      proxy_read_timeout 600s;
+      proxy_send_timeout 600s;
+      include snippets/rustfox-admincp-proxy.conf;
+    }
+    location = /admin/client/official/fetch {
+      proxy_read_timeout 600s;
+      include snippets/rustfox-admincp-proxy.conf;
+    }
+    include snippets/rustfox-admincp-proxy.conf;
+  }
+
+  # Optional: let nginx send the client files instead of the panel (File delivery in the panel,
+  # "nginx" option). The alias must be the folder CLIENTS_DIR points to, as seen by nginx on the host.
+  # nginx must be able to enter the data folder (mode 700 by default):
+  #   chgrp www-data /opt/rustfox-admincp/data && chmod 710 /opt/rustfox-admincp/data
+  # After enabling it, press "Test" in the panel. The panel's /updates/, /download/file/,
+  # /clients/official/ and /clients/probe/ paths go through "location /" below, as usual.
+  # location /rustfox-clients-internal/ {
+  #   internal;
+  #   alias /opt/rustfox-admincp/data/clients/;
+  # }
+
+  location /updates/ {
+    limit_req zone=rfadmin_updates burst=400 nodelay;
     include snippets/rustfox-admincp-proxy.conf;
   }
 

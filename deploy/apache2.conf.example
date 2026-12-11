@@ -1,0 +1,56 @@
+# Example Apache 2 reverse proxy for RustFox AdminCP (the equivalent of nginx.conf.example).
+# Replace rustdesk.example.com and the certificate paths. If you change LISTEN_PORT in .env,
+# update the ProxyPass line too.
+#
+# Modules (Debian/Ubuntu: a2enmod ssl proxy proxy_http headers):
+#   mod_ssl, mod_proxy, mod_proxy_http, mod_headers
+#   mod_xsendfile  only for the optional file delivery below (apt install libapache2-mod-xsendfile)
+#
+# Unlike nginx, Apache has no built-in rate limiting. For sign-in and /download limits add mod_evasive
+# or mod_qos (optional), or keep the limits in front of Apache (firewall, CDN).
+
+<VirtualHost *:80>
+  ServerName rustdesk.example.com
+  Redirect permanent / https://rustdesk.example.com/
+</VirtualHost>
+
+<VirtualHost *:443>
+  ServerName rustdesk.example.com
+  ServerTokens Prod
+
+  SSLEngine on
+  SSLCertificateFile    /etc/letsencrypt/live/rustdesk.example.com/fullchain.pem
+  SSLCertificateKeyFile /etc/letsencrypt/live/rustdesk.example.com/privkey.pem
+
+  ProxyPreserveHost On
+  RequestHeader set X-Forwarded-Proto "https"
+  # mod_proxy already adds X-Forwarded-For. The panel only needs the client address from it.
+
+  # Uploading a client (up to CLIENT_UPLOAD_MAX_MB, 1 GiB by default) and downloading the official
+  # one from GitHub (about 150 MB, done while the request waits) need a long timeout, and the upload
+  # a big body. ProxyPass uses the first line that matches, so these come before the "/" one.
+  ProxyPass /admin/client/upload         http://127.0.0.1:21114/admin/client/upload timeout=600
+  ProxyPass /admin/client/official/fetch http://127.0.0.1:21114/admin/client/official/fetch timeout=600
+
+  # Everything else goes to the container. 2 MB is enough for the panel and the RustDesk API.
+  ProxyPass        / http://127.0.0.1:21114/ timeout=60
+  ProxyPassReverse / http://127.0.0.1:21114/
+  LimitRequestBody 2097152
+  <Location /admin/client/upload>
+    LimitRequestBody 1073741824
+  </Location>
+
+  # To allow the panel only from fixed IPs:
+  # <Location /admin>
+  #   Require ip 203.0.113.10
+  # </Location>
+
+  # Optional: let Apache send the client files instead of the panel (File delivery in the panel,
+  # Apache must be able to enter the data folder (mode 700 by default):
+  #   chgrp www-data /opt/rustfox-admincp/data && chmod 710 /opt/rustfox-admincp/data
+  # "Apache" option). XSendFilePath must be the folder CLIENTS_DIR points to, as seen by Apache on the
+  # host; the same path goes in the panel. Not every setup passes X-Sendfile through mod_proxy:
+  # press "Test" in the panel after enabling it, and if it fails, remove this block.
+  # XSendFile On
+  # XSendFilePath /opt/rustfox-admincp/data/clients
+</VirtualHost>

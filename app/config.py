@@ -65,6 +65,11 @@ class Settings:
     smtp_from: str = ""
     gmail_token_file: str = "/data/gmail/token.json"
 
+    # Client distribution: update-signing key, uploaded clients, upload size limit.
+    update_key_file: str = "/data/update-signing.key"
+    clients_dir: str = "/data/clients"
+    client_upload_max_mb: int = 1024
+
     extra_hosts: tuple[str, ...] = field(default_factory=tuple)
 
     @property
@@ -130,6 +135,9 @@ def base_settings() -> Settings:
         smtp_password=e("SMTP_PASSWORD", ""),
         smtp_from=e("SMTP_FROM", "").strip(),
         gmail_token_file=e("GMAIL_TOKEN_FILE", Settings.gmail_token_file),
+        update_key_file=e("UPDATE_KEY_FILE", Settings.update_key_file),
+        clients_dir=e("CLIENTS_DIR", Settings.clients_dir),
+        client_upload_max_mb=_int("CLIENT_UPLOAD_MAX_MB", 1024),
         extra_hosts=tuple(h for h in e("EXTRA_HOSTS", "").split(",") if h),
     )
 

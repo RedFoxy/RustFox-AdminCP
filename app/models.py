@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 
 from sqlalchemy import (
-    Boolean, DateTime, ForeignKey, Index, Integer, String, Text,
+    Boolean, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -300,3 +300,47 @@ class AbRule(Base):
 
     user: Mapped[User | None] = relationship()
     group: Mapped[Group | None] = relationship()
+
+
+class ClientRelease(Base):
+    """A set of client installers: the official RustDesk build or a custom (rebuilt) one."""
+    __tablename__ = "client_releases"
+    __table_args__ = (UniqueConstraint("kind", "version"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    kind: Mapped[str] = mapped_column(String(16))           # official | custom
+    version: Mapped[str] = mapped_column(String(32))        # "1.5.5" or "1.5.5+003"
+    release_id: Mapped[str] = mapped_column(String(40))     # "1.5.5" (official) or "v1.5.5+003" (custom)
+    published: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    published_at: Mapped[datetime | None] = mapped_column(DateTime)
+    note: Mapped[str] = mapped_column(String(255), default="")
+
+    files: Mapped[list[ClientFile]] = relationship(back_populates="release", cascade="all, delete-orphan",
+                                                   order_by="ClientFile.id")
+
+
+class ClientFile(Base):
+    __tablename__ = "client_files"
+    __table_args__ = (UniqueConstraint("release_id", "platform", "arch", "format"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    release_id: Mapped[int] = mapped_column(ForeignKey("client_releases.id", ondelete="CASCADE"))
+    platform: Mapped[str] = mapped_column(String(16))
+    arch: Mapped[str] = mapped_column(String(16))
+    format: Mapped[str] = mapped_column(String(16))
+    file_name: Mapped[str] = mapped_column(String(255))
+    size: Mapped[int] = mapped_column(Integer, default=0)
+    sha256: Mapped[str] = mapped_column(String(64))
+    uploaded_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    uploaded_by: Mapped[str] = mapped_column(String(64), default="")
+
+    release: Mapped[ClientRelease] = relationship(back_populates="files")
+
+
+class DownloadGrant(Base):
+    """Short-lived permission to download clients, granted after the one-time code shown in the panel. Only a hash is stored."""
+    __tablename__ = "download_grants"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime)
+    ip: Mapped[str] = mapped_column(String(64), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)

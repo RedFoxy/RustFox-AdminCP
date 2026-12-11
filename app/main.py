@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from contextlib import asynccontextmanager
+from datetime import datetime
 from pathlib import Path
 
 from fastapi import FastAPI, Request
@@ -11,7 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import addressbook, bootstrap
-from . import account_public, admin_ab, admin_auth, admin_pages, admin_settings, api, public_download, settings_store
+from . import account_public, admin_ab, admin_auth, admin_clients, admin_pages, admin_settings, api, public_download, settings_store, update_server
 from .config import config_problems, get_settings
 from .version import __version__
 from .db import SessionLocal, get_engine
@@ -40,10 +41,36 @@ def _prune_once() -> None:
         db.close()
 
 
+def _official_check_once() -> None:
+    """Looks for a newer official RustDesk at most once every 24 hours; network errors are only logged."""
+    from datetime import timedelta
+    from . import official_mirror
+    from .db import utcnow
+    db = SessionLocal()
+    try:
+        last = settings_store.get_value(db, "clients.official_last_check")
+        if last:
+            try:
+                if utcnow() - datetime.fromisoformat(last) < timedelta(hours=24):
+                    return
+            except ValueError:
+                pass
+        settings_store.put_value(db, "clients.official_last_check", utcnow().isoformat())
+        db.commit()
+        official_mirror.check_latest(db)
+        db.commit()
+    except Exception as exc:
+        logging.getLogger(__name__).warning("check for a newer official RustDesk failed: %s", exc)
+        db.rollback()
+    finally:
+        db.close()
+
+
 async def _prune_loop():
     while True:
         await asyncio.sleep(3600)
         await asyncio.to_thread(_prune_once)
+        await asyncio.to_thread(_official_check_once)
 
 
 @asynccontextmanager
@@ -116,10 +143,15 @@ def create_app() -> FastAPI:
     async def _ab_error(_request: Request, exc: addressbook.AbError):
         return api.err(exc, exc.status)   # address book API: {"error"} in the client's language
 
+    @app.get("/favicon.ico", include_in_schema=False)
+    def _favicon():
+        return RedirectResponse("/static/logo.svg", status_code=301)
+
     app.mount("/static", StaticFiles(directory=str(Path(__file__).parent / "static")), name="static")
     app.include_router(admin_auth.router)
     app.include_router(admin_pages.router)
     app.include_router(admin_ab.router)
+    app.include_router(admin_clients.router)
     app.include_router(admin_settings.router)
     app.include_router(api.router)
 
@@ -128,6 +160,9 @@ def create_app() -> FastAPI:
         return RedirectResponse("/admin/", status_code=303)
 
     app.include_router(public_download.router)
+    app.include_router(update_server.router)
+    app.include_router(update_server.probe_router)
+    app.include_router(update_server.official_router)
     app.include_router(account_public.router)
     app.include_router(account_public.misc_router)
 

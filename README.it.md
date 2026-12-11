@@ -88,8 +88,8 @@ Vengono da un'installazione di prova con utenti, dispositivi e indirizzi inventa
   `id_ed25519.pub` che hbbs crea al primo avvio. I client collegati a un account hanno bisogno di hbbs con
   la patch che trovi in [hbbs/](hbbs/README.it.md) (o di RustDesk Server Pro), vedi
   [più sotto](#i-client-con-account-e-la-chiave-del-server).
-- Un nome di dominio con certificato HTTPS e un reverse proxy davanti al pannello. Un esempio per nginx è in
-  [deploy/nginx.conf.example](deploy/nginx.conf.example).
+- Un nome di dominio con certificato HTTPS e un reverse proxy davanti al pannello. Esempi per nginx e Apache sono in
+  [deploy/nginx.conf.example](deploy/nginx.conf.example) e [deploy/apache2.conf.example](deploy/apache2.conf.example).
 - Facoltativi ma consigliati: un modo per inviare email (un server SMTP qualsiasi, un server di posta sulla
   stessa macchina o un account Gmail) e le chiavi gratuite di Cloudflare Turnstile per il captcha.
 
@@ -196,10 +196,14 @@ La posta può partire in tre modi, da scegliere in Impostazioni:
 
 ### Download pubblico
 
-Chi riceve il codice di 6 cifre mostrato in Installa il client può scaricare `install-rustdesk.zip` da
-`/download`. Il codice cambia ogni 10 minuti e dopo ogni download riuscito. La pagina è protetta da Turnstile
-e dal blocco degli IP, e si attiva o disattiva dal pannello. Lo script scarica il client ufficiale da GitHub,
-ne verifica la firma digitale, lo installa e lo collega al tuo server.
+Chi riceve il codice di 6 cifre mostrato in Installa il client può scaricare RustDesk da `/download`. Dopo il
+codice parte da solo il download per il suo sistema (su Windows `install-rustdesk.zip`, con lo script che
+installa il client e lo collega al tuo server), e i pulsanti per gli altri sistemi restano sulla pagina per 15
+minuti. iPhone e iPad vedono solo i pulsanti. Il codice cambia ogni 10 minuti e dopo ogni download riuscito; se
+non c'è ancora niente da scaricare, il codice non viene consumato. La pagina è protetta da Turnstile e dal
+blocco degli IP, e si attiva o disattiva dal pannello. Da dove arriva il client (GitHub, il tuo server o uno
+ricompilato) si sceglie come spiegato in
+[Distribuzione dei client e aggiornamenti](#distribuzione-dei-client-e-aggiornamenti).
 
 ### Impostazioni
 
@@ -321,6 +325,93 @@ Hai due strade.
    e se la patch si applica ancora, quindi puoi lanciarlo da cron. Tutti i dettagli sono in
    [hbbs/README.it.md](hbbs/README.it.md).
 
+## Distribuzione dei client e aggiornamenti
+
+In Installa il client, nel pannello, scegli come le persone ricevono RustDesk. La scelta vale per la pagina
+pubblica `/download` (che dopo il codice di 6 cifre propone il file giusto per il sistema del visitatore) e per
+l'archivio che scarichi dal pannello:
+
+1. **Client ufficiale da GitHub** (predefinito). Lo script scarica da GitHub l'ultima versione firmata.
+2. **Client ufficiale ospitato sul pannello.** Lo script prende il file dal tuo server invece che da GitHub, e
+   ne controlla hash e firma prima di installarlo. Per averlo usa "Scarica l'ultima versione da GitHub" nella
+   tabella delle versioni: i file vengono verificati con la firma e i checksum di RustDesk, e non si pubblica
+   nulla finché non lo fai tu.
+3. **Client ricompilato.** Le persone scaricano il client che hai compilato con
+   [rdgen](https://github.com/bryangerlach/rdgen). I file per Windows arrivano in uno zip, gli altri sistemi
+   così come sono. Se l'.exe non è firmato, SmartScreen avvisa chi lo scarica a mano.
+
+Una modalità si può attivare solo quando c'è qualcosa di pubblicato per lei.
+
+### Caricamento e versioni
+
+"Carica un client" vuole il file, se è ufficiale o ricompilato, la versione, e sistema, architettura e formato
+(dedotti dal nome del file, quindi controllali). I client ricompilati hanno bisogno di un numero di build
+(`1.5.5+001`) che deve essere identico a quello scritto in rdgen come `app_version`. Quelli ufficiali sono del
+tipo `1.5.5`. La tabella delle versioni mostra cosa è stato caricato per ogni versione e sistema. Pubblica una
+versione per renderla quella corrente, e ripubblica una più vecchia per tornare indietro. La versione
+ricompilata pubblicata non si può eliminare finché non ne pubblichi un'altra, perché è quella che i client
+ricompilati ricevono quando cercano aggiornamenti. Quella ufficiale pubblicata invece si può eliminare, tranne
+quando la usa la modalità "ospitato su questo pannello". Un file già caricato per una versione non si può
+caricare due volte.
+
+Il limite di caricamento è 1 GiB. Per cambiarlo imposta `CLIENT_UPLOAD_MAX_MB` e alza anche il limite del reverse
+proxy (vedi gli esempi qui sotto). Con le impostazioni predefinite di nginx otterresti "413 Request Entity Too
+Large".
+
+### Server di aggiornamento per i client ricompilati
+
+I client costruiti con rdgen possono cercare gli aggiornamenti sul tuo server invece che su GitHub. In
+Server di aggiornamento il pannello mostra cosa inserire in rdgen:
+
+| In rdgen | Valore |
+| --- | --- |
+| Custom URL for downloading updates | il link di aggiornamento (`https://<tuo-dominio>/updates/<token>`) |
+| `update_public_key` | la chiave pubblica di aggiornamento mostrata nel pannello |
+| `app_version` | la prossima versione suggerita dal pannello (`X.Y.Z+NNN`) |
+| Server ID, relay, API, chiave | i valori mostrati nel pannello |
+
+Gli aggiornamenti sono firmati con una chiave che il pannello crea al primo utilizzo (`UPDATE_KEY_FILE`,
+`/data/update-signing.key`). La chiave privata non esce mai dal server. Un client installa solo gli
+aggiornamenti firmati con la chiave pubblica con cui è stato costruito.
+
+> [!WARNING]
+> Chiunque conosca il link di aggiornamento può scaricare i file che ci sono sotto. Non inserire una password
+> permanente nei client. "Crea un nuovo link di aggiornamento" e "Crea una nuova chiave di aggiornamento"
+> escludono i client già costruiti, che andrebbero ricompilati e distribuiti di nuovo.
+
+### Dietro nginx o Apache
+
+Di norma i file li invia il pannello, e serve solo il limite di caricamento. Queste impostazioni vanno nel proxy
+e gli esempi le contengono:
+
+- `/updates/` ha una zona di rate limit tutta sua (`rfadmin_updates`, con un burst più ampio), perché molti computer
+  dietro lo stesso indirizzo NAT controllano gli aggiornamenti più o meno insieme;
+- limite di 1 GiB e timeout lungo su `/admin/client/upload`, con il buffering della richiesta spento in nginx;
+- timeout lungo (600 s) su `/admin/client/official/fetch`, che scarica circa 150 MB mentre aspetti;
+- `/updates/`, `/download/file/`, `/clients/official/` e `/clients/probe/` passano come tutto il resto.
+
+Per far inviare i file grandi al web server invece che al pannello, togli il commento alla location interna in
+[deploy/nginx.conf.example](deploy/nginx.conf.example) (`/rustfox-clients-internal/`), oppure al blocco
+`XSendFile` in [deploy/apache2.conf.example](deploy/apache2.conf.example) (serve `mod_xsendfile`), poi sceglila
+in Consegna dei file e premi "Prova". Il pannello la attiva solo se la prova riesce, e non può accorgersi se più
+avanti il proxy smette di farlo: ripeti la prova dopo ogni modifica al proxy. L'esempio per Apache non è stato
+provato su tutte le configurazioni: X-Sendfile dietro `mod_proxy` dipende dal tuo Apache, quindi fidati del
+pulsante di prova, e se fallisce resta su "Il pannello".
+
+Il web server deve anche poter leggere i file. La cartella `data` appartiene all'utente del container ed è chiusa
+a tutti gli altri (permessi 700), quindi nginx (`www-data`) riceve un 404 e la prova fallisce. Lascia passare il
+gruppo del web server, senza permettergli di elencare la cartella:
+
+```bash
+chgrp www-data /opt/rustfox-admincp/data && chmod 710 /opt/rustfox-admincp/data
+```
+
+I file in `data/clients` sono già leggibili; la chiave di firma degli aggiornamenti resta con permessi 600 e la
+location interna non è raggiungibile da fuori. Con Apache il gruppo di solito è sempre `www-data`.
+
+Impostazioni del `.env`: `CLIENTS_DIR` (dove stanno i file caricati, `/data/clients`), `UPDATE_KEY_FILE` e
+`CLIENT_UPLOAD_MAX_MB`.
+
 ## Comandi
 
 ```bash
@@ -334,8 +425,9 @@ docker compose exec api python -m app.cli reset-settings           # torna ai va
 docker build --target test -t rustfox-admincp:test . && docker run --rm rustfox-admincp:test python -m pytest -q -c tests/pytest.ini tests
 ```
 
-Fai il backup della cartella `data/`: contiene tutto (il database SQLite e, se lo usi, il token di Gmail).
-Come il `.env`, non va mai pubblicata.
+Fai il backup della cartella `data/`: contiene tutto (il database SQLite, il token di Gmail se lo usi,
+`update-signing.key` e la cartella `clients/` con gli installer caricati). Se perdi la chiave di aggiornamento,
+tutti i client ricompilati vanno ricompilati e distribuiti di nuovo. Come il `.env`, non va mai pubblicata.
 
 ## Versioni e aggiornamenti
 
@@ -352,6 +444,9 @@ Il client RustDesk cerca gli aggiornamenti solo su `api.rustdesk.com` e li scari
 si può configurare (vedi §14 delle [note sul protocollo](docs/rustdesk-api-protocol.md)). Per questo
 l'installer usa il client ufficiale firmato e applica la configurazione dopo: gli aggiornamenti restano
 automatici e firmati.
+
+I client che ricompili con rdgen sono diversi: possono cercare gli aggiornamenti su questo pannello. Vedi
+[Distribuzione dei client e aggiornamenti](#distribuzione-dei-client-e-aggiornamenti).
 
 ## Licenza
 

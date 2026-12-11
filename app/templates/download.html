@@ -7,14 +7,14 @@
 <h1>{{ _("Download RustDesk") }}</h1>
 {% if enabled %}
 <form method="post" action="{{ paths.download }}" class="card">
-  <p>{{ _("Remote support app for Windows. Enter the 6-digit code you were given.") }}</p>
+  <p>{{ _("Remote support app. Enter the 6-digit code you were given.") }}</p>
   <input type="hidden" name="pre" value="{{ pre }}">
   <label>{{ _("Code") }} <input name="code" inputmode="numeric" autocomplete="off" pattern="[0-9 ]{6,7}" maxlength="7" required autofocus></label>
   {{ turnstile_widget(site_key, action) }}
   <button class="primary">{{ _("Download") }}</button>
 </form>
 <div class="card muted">
-  <p>{{ _("After the download, extract the zip, double-click {file} and accept the administrator prompt. If Windows shows a warning, choose \"More info\" and then \"Run anyway\".", file=paths.script) }}</p>
+  <p>{{ _("After entering the code the right download for your device starts by itself, and you can pick another system from the buttons. On Windows, extract the zip and double-click the file inside; if Windows shows a warning, choose \"More info\" and then \"Run anyway\".") }}</p>
 </div>
 {% else %}
 <div class="card"><p>{{ _("Download isn't available.") }}</p></div>

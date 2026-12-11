@@ -242,7 +242,7 @@ def test_admin_user_crud(client, db):
 def _anon():
     from fastapi.testclient import TestClient
     from app.main import app
-    return TestClient(app, headers={"Origin": "http://testserver"})
+    return TestClient(app, headers={"Origin": "http://testserver", "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"})
 
 
 def _try_dl(anon, code, captcha="ok"):
@@ -266,7 +266,9 @@ def test_public_download_with_otp(client, db):
     wrong = f"{(int(code) + 1) % 1_000_000:06d}"
     assert _try_dl(anon, wrong).status_code == 400
     assert _try_dl(anon, code, captcha="bad").status_code == 400
-    r = _try_dl(anon, code)
+    page = _try_dl(anon, code)    # the page auto-starts the Windows zip (official mode)
+    assert page.status_code == 200 and page.headers["content-type"].startswith("text/html")
+    r = anon.get(re.search(r'data-auto="([^"]+)"', page.text).group(1))
     assert r.status_code == 200 and r.headers["content-type"] == "application/zip"
     assert sorted(zipfile.ZipFile(io.BytesIO(r.content)).namelist()) == ["README.txt", "install-rustdesk.cmd"]
     assert r.headers.get("content-security-policy")
