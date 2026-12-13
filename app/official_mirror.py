@@ -16,7 +16,7 @@ from pathlib import Path
 import httpx
 from sqlalchemy import select
 
-from . import client_store as cs, events, update_signing
+from . import client_store as cs, events, update_signing, validate
 from .config import get_settings
 from .models import ClientRelease
 from .settings_store import get_value, put_value
@@ -28,7 +28,6 @@ DOWNLOAD_BASE = "https://github.com/rustdesk/rustdesk/releases/download/"
 SEEN_KEY = "clients.official_latest_seen"
 NOTIFIED_KEY = "clients.official_latest_notified"
 MAX_METADATA = 1024 * 1024
-TAG_RE = re.compile(r"^\d+\.\d+\.\d+$")
 # what the panel can host (same sets as the manual upload form)
 PLATFORMS = ("windows", "macos", "linux", "android")
 ARCHS = ("x86_64", "aarch64", "x86", "armv7", "universal")
@@ -47,8 +46,35 @@ def _client() -> httpx.Client:
                         headers={"User-Agent": "RustFox-AdminCP", "Accept": "application/vnd.github+json"})
 
 
+_net_state = {"failing": False}   # GitHub failing since the last request that worked: notified once
+
+
+def reset_net_state() -> None:
+    """Forgets a failing streak (tests)."""
+    _net_state["failing"] = False
+
+
+def _net_ok() -> None:
+    _net_state["failing"] = False
+
+
+class _BadData(Exception):
+    """GitHub answered, but not with the data the panel expects."""
+
+
 def _net_error(exc: Exception) -> cs.StoreError:
     log.warning("GitHub request failed: %s", exc)
+    if not _net_state["failing"]:
+        # one notice per failing streak: the hourly check must not repeat it until GitHub answers again
+        _net_state["failing"] = True
+        # stable codes: the notification text is translated when it is written (notify_format.REASON_LABELS)
+        extra = {"detail": exc.__class__.__name__}
+        reason = "github_unreachable"
+        if isinstance(exc, httpx.HTTPStatusError):
+            reason, extra = "github_http", {"detail": str(exc.response.status_code)}
+        elif isinstance(exc, _BadData):
+            reason, extra = "github_invalid_data", {}
+        events.emit("clients.official_failed", reason=reason, **extra)
     return cs.StoreError("GitHub can't be reached right now. Check the server's internet access and try again.")
 
 
@@ -56,10 +82,19 @@ def _latest_tag(http: httpx.Client) -> str:
     try:
         r = http.get(RELEASES_API)
         r.raise_for_status()
-        tag = r.json().get("tag_name")
-    except (httpx.HTTPError, ValueError, AttributeError) as e:
+    except httpx.HTTPError as e:
         raise _net_error(e)
-    if not isinstance(tag, str) or not TAG_RE.match(tag):
+    try:
+        body = r.json()
+        if not isinstance(body, dict):
+            raise _BadData("not a JSON object")
+    except ValueError as e:   # a 200 answer that isn't JSON
+        raise _net_error(_BadData(str(e)))
+    except _BadData as e:
+        raise _net_error(e)
+    _net_ok()   # GitHub answered with usable data: a later failure (download, signature) starts a new streak
+    tag = body.get("tag_name")
+    if not isinstance(tag, str) or not validate.version(tag):
         raise cs.StoreError("GitHub returned a version number the panel doesn't recognise.")
     return tag
 
@@ -98,7 +133,7 @@ def _download(http: httpx.Client, url: str, tmp: Path, size: int, sha256: str) -
 
 
 def _fail_verify(reason: str, tag: str, **extra) -> cs.StoreError:
-    events.emit("official_verify_failed", tag=tag, reason=reason, **extra)
+    events.emit("clients.official_failed", tag=tag, reason=reason, **extra)
     log.warning("official release %s rejected: %s %s", tag, reason, extra)
     return cs.StoreError("The release from GitHub didn't pass verification (signature, size or checksum), so nothing was saved.")
 
@@ -124,7 +159,7 @@ def fetch_latest(db, user: str, http: httpx.Client | None = None) -> ClientRelea
         # read the module attributes at call time (tests replace the key)
         if not update_signing.verify_metadata(metadata, sig, update_signing.OFFICIAL_KEY_ID,
                                               update_signing.OFFICIAL_PUBLIC_KEY):
-            raise _fail_verify("bad signature", tag)
+            raise _fail_verify("bad_signature", tag)
         try:
             meta = json.loads(metadata)
             ok = (isinstance(meta, dict) and meta.get("version") == tag and meta.get("release_id") == tag
@@ -132,7 +167,7 @@ def fetch_latest(db, user: str, http: httpx.Client | None = None) -> ClientRelea
         except ValueError:
             ok = False
         if not ok:
-            raise _fail_verify("version mismatch", tag)
+            raise _fail_verify("version_mismatch", tag)
 
         wanted = []
         for a in meta["artifacts"]:
@@ -162,12 +197,13 @@ def fetch_latest(db, user: str, http: httpx.Client | None = None) -> ClientRelea
             try:
                 _download(http, url, tmp, size, sha)
             except _Mismatch:
-                raise _fail_verify("size or hash mismatch", tag, file=name)
+                raise _fail_verify("file_mismatch", tag, file=name)
         for (name, _url, size, sha, plat, arch, fmt), tmp in zip(wanted, temps):
             f = cs.add_file(db, "official", tag, plat, arch, fmt, name, tmp, size, sha, user)
             created = f.release
             created_id = created.id   # this run made the release (it didn't exist when we started)
-        events.emit("official_fetched", version=tag, files=len(wanted))
+        _net_ok()
+        events.emit("clients.official_fetched", version=tag, files=len(wanted))
         return created
     except Exception:
         db.rollback()
@@ -175,7 +211,7 @@ def fetch_latest(db, user: str, http: httpx.Client | None = None) -> ClientRelea
             rel = db.get(ClientRelease, created_id)
             if rel is not None and not rel.published:
                 try:
-                    cs.delete_release(db, rel.id)
+                    cs.delete_release(db, rel.id, notify=False)
                 except Exception:  # pragma: no cover
                     log.exception("could not remove the partial release")
                     db.rollback()
@@ -194,7 +230,7 @@ def _xyz(v: str) -> tuple:
 
 def newer_than_published(db, tag: str) -> bool:
     cur = cs.published(db, "official")
-    return bool(TAG_RE.match(tag or "")) and (cur is None or not TAG_RE.match(cur.version) or _xyz(tag) > _xyz(cur.version))
+    return bool(validate.version(tag)) and (cur is None or not validate.version(cur.version) or _xyz(tag) > _xyz(cur.version))
 
 
 def check_latest(db, http: httpx.Client | None = None) -> str | None:
@@ -206,9 +242,10 @@ def check_latest(db, http: httpx.Client | None = None) -> str | None:
     finally:
         if own:
             http.close()
+    _net_ok()
     put_value(db, SEEN_KEY, tag)
     if newer_than_published(db, tag) and get_value(db, NOTIFIED_KEY) != tag:
         put_value(db, NOTIFIED_KEY, tag)
-        events.emit("official_available", version=tag)
+        events.emit("clients.official_available", db, version=tag)
     db.flush()
     return tag

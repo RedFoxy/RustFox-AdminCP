@@ -1,0 +1,21 @@
+{# A table of notification rules, one row per event. Import with: {% from "_notify_rules.html" import rules_table with context %}
+   events: the EventDef list of one section; rules: the stored rules by event name. #}
+{% macro rules_table(events, rules, mail_ok) -%}
+<table>
+  <tr><th>{{ _("Event") }}</th><th>{{ _("Email") }}</th><th>{{ _("Telegram") }}</th><th>{{ _("Required") }}</th></tr>
+  {% for ev in events %}{% set r = rules.get(ev.name) %}
+  <tr><td>{{ _(ev.label) }}</td>
+    <td>{% if "email" in ev.channels %}<input type="checkbox" name="r.{{ ev.name }}.email" value="1" {% if r and r.email %}checked{% endif %} {% if not mail_ok %}disabled{% endif %} aria-label="{{ _("Email") }}">{% endif %}</td>
+    <td>{% if "telegram" in ev.channels %}<input type="checkbox" name="r.{{ ev.name }}.telegram" value="1" {% if r and r.telegram %}checked{% endif %} aria-label="{{ _("Telegram") }}">{% endif %}</td>
+    <td>{% if "email" in ev.channels %}<input type="checkbox" name="r.{{ ev.name }}.forced" value="1" {% if r and r.forced %}checked{% endif %} {% if not mail_ok %}disabled{% endif %} aria-label="{{ _("Required") }}">{% endif %}</td></tr>
+  {% endfor %}
+</table>
+{%- endmacro %}
+
+{% macro rules_tables(n_ctx) -%}
+{% if not n_ctx.mail_ok %}<div class="banner warn">{{ _("Outgoing email is not set up, so the Email boxes are off.") }} <a href="/admin/settings#mail">{{ _("Set it up in Settings") }}</a>.</div>{% endif %}
+<h3>{{ _("Server notifications") }}</h3>
+{{ rules_table(n_ctx.sections["server"], n_ctx.rules, n_ctx.mail_ok) }}
+<h3>{{ _("Device notifications") }}</h3>
+{{ rules_table(n_ctx.sections["device"], n_ctx.rules, n_ctx.mail_ok) }}
+{%- endmacro %}

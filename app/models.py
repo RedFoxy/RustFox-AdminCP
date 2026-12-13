@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 
 from sqlalchemy import (
-    Boolean, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint,
+    Boolean, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint, text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -11,14 +11,23 @@ from .db import Base, utcnow
 
 
 class Group(Base):
-    """User group: members of the same group see each other's devices."""
+    """User group: members see the devices assigned to it; the personal devices of the other members
+    only when share_member_devices is on."""
     __tablename__ = "groups"
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(64), unique=True)
     note: Mapped[str] = mapped_column(String(255), default="")
+    # members also see the personal devices of the other direct members
+    share_member_devices: Mapped[bool] = mapped_column(Boolean, default=False)
+    # members can see the devices that belong to nobody ("Unassigned")
+    sees_unassigned: Mapped[bool] = mapped_column(Boolean, default=False)
+    # each notification section: "off" | "general" (the general rules) | "custom" (the group's own rules)
+    notify_server: Mapped[str] = mapped_column(String(8), default="off")
+    notify_device: Mapped[str] = mapped_column(String(8), default="off")
+    telegram_chat: Mapped[str] = mapped_column(String(64), default="")   # "" = the general chat
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
-    users: Mapped[list[User]] = relationship(back_populates="group")
+    users: Mapped[list[User]] = relationship(back_populates="group", foreign_keys="User.group_id")
 
 
 class User(Base):
@@ -31,7 +40,9 @@ class User(Base):
     password_hash: Mapped[str] = mapped_column(String(255))
     is_admin: Mapped[bool] = mapped_column(Boolean, default=False)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
-    group_id: Mapped[int | None] = mapped_column(ForeignKey("groups.id", ondelete="SET NULL"))
+    group_id: Mapped[int | None] = mapped_column(ForeignKey("groups.id", ondelete="SET NULL"))  # legacy, unused
+    # the group the user is listed under (always one of the user's groups, or None)
+    primary_group_id: Mapped[int | None] = mapped_column(ForeignKey("groups.id", ondelete="SET NULL"))
 
     totp_secret: Mapped[str | None] = mapped_column(String(64))
     totp_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -51,8 +62,13 @@ class User(Base):
     # they can sign in even without a verified address
     verification_exempt: Mapped[bool] = mapped_column(Boolean, default=False)
     language: Mapped[str] = mapped_column(String(8), default="")   # "" = site default language
+    # administrators only: every event of the catalog by email, whatever the rules and the profile say
+    notify_all: Mapped[bool] = mapped_column(Boolean, default=False)
 
-    group: Mapped[Group | None] = relationship(back_populates="users")
+    group: Mapped[Group | None] = relationship(back_populates="users", foreign_keys=[group_id])
+    # read-only: change memberships through app.groups.set_user_groups
+    groups: Mapped[list[Group]] = relationship(
+        secondary="user_groups", order_by="Group.name", viewonly=True)
 
 
 class Device(Base):
@@ -182,6 +198,34 @@ class AdminSession(Base):
     totp_attempts: Mapped[int] = mapped_column(Integer, default=0)
 
     user: Mapped[User] = relationship()
+
+
+class IpBan(Base):
+    """An address (or network) banned by the built-in protection or by an administrator. One row per ban:
+    the rows stay after the ban ends, for the recidive count and the history."""
+    __tablename__ = "ip_bans"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    ip_key: Mapped[str] = mapped_column(String(64), index=True)   # security.ip_key, or the network for a manual ban
+    network: Mapped[str] = mapped_column(String(64))
+    level: Mapped[str] = mapped_column(String(8))                 # short | long | manual
+    reasons: Mapped[str] = mapped_column(String(128), default="")  # comma-separated ipguard.REASONS
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+    until: Mapped[datetime] = mapped_column(DateTime)
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime)   # lifted by an administrator
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+
+
+class IpListEntry(Base):
+    """Whitelist ("allow": never counted, banned or refused) and blacklist ("deny": always refused)."""
+    __tablename__ = "ip_list"
+    __table_args__ = (UniqueConstraint("kind", "network"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    kind: Mapped[str] = mapped_column(String(8))      # allow | deny
+    network: Mapped[str] = mapped_column(String(64))  # normalized (ipguard.parse_network)
+    note: Mapped[str] = mapped_column(String(255), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
 
 
 class LoginAttempt(Base):
@@ -344,3 +388,70 @@ class DownloadGrant(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime)
     ip: Mapped[str] = mapped_column(String(64), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class UserGroup(Base):
+    """Membership: a user can belong to several groups."""
+    __tablename__ = "user_groups"
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    group_id: Mapped[int] = mapped_column(ForeignKey("groups.id", ondelete="CASCADE"), primary_key=True, index=True)
+
+
+class GroupInclude(Base):
+    """Group `group_id` includes group `included_group_id`: the members of the included group
+    get the devices of the including group."""
+    __tablename__ = "group_includes"
+    group_id: Mapped[int] = mapped_column(ForeignKey("groups.id", ondelete="CASCADE"), primary_key=True)
+    included_group_id: Mapped[int] = mapped_column(
+        ForeignKey("groups.id", ondelete="CASCADE"), primary_key=True, index=True)
+
+
+class NotifyRule(Base):
+    """What an event sends: the general rules (group_id NULL) or the custom rules of a group.
+    `forced` applies to email only: members can't switch it off in their profile."""
+    __tablename__ = "notify_rules"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    group_id: Mapped[int | None] = mapped_column(ForeignKey("groups.id", ondelete="CASCADE"))
+    event: Mapped[str] = mapped_column(String(64))
+    email: Mapped[bool] = mapped_column(Boolean, default=False)
+    telegram: Mapped[bool] = mapped_column(Boolean, default=False)
+    forced: Mapped[bool] = mapped_column(Boolean, default=False)
+
+    __table_args__ = (
+        UniqueConstraint("group_id", "event"),
+        # NULLs are all different for UNIQUE: one general rule per event needs its own index
+        Index("ux_notify_rules_general", "event", unique=True, sqlite_where=text("group_id IS NULL")),
+    )
+
+
+class UserNotifyOptout(Base):
+    """An event the user switched off in the profile, for one source: the group sending the rule
+    (via_group_id, NULL = the general rules of administrators) and the device's group
+    (target_group_id, NULL for server and user events and for personal or unassigned devices)."""
+    __tablename__ = "user_notify_optout"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    via_group_id: Mapped[int | None] = mapped_column(ForeignKey("groups.id", ondelete="CASCADE"))
+    target_group_id: Mapped[int | None] = mapped_column(ForeignKey("groups.id", ondelete="CASCADE"))
+    event: Mapped[str] = mapped_column(String(64))
+
+
+class NotifyOutbox(Base):
+    """A notification waiting to go out: one row per email recipient or Telegram chat. Deleting a group
+    clears the group links, the row is still sent."""
+    __tablename__ = "notify_outbox"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    event: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    payload: Mapped[str] = mapped_column(Text, default="{}")   # JSON: the event data plus "at" (ISO UTC)
+    channel: Mapped[str] = mapped_column(String(16))           # telegram | email
+    target: Mapped[str] = mapped_column(String(64))            # the user id (email) or the chat id (Telegram)
+    via_group_id: Mapped[int | None] = mapped_column(ForeignKey("groups.id", ondelete="SET NULL"))
+    target_group_id: Mapped[int | None] = mapped_column(ForeignKey("groups.id", ondelete="SET NULL"))
+    priority: Mapped[bool] = mapped_column(Boolean, default=False)
+    status: Mapped[str] = mapped_column(String(16), default="pending")   # pending | sent | failed
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    next_try_at: Mapped[datetime | None] = mapped_column(DateTime)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+    __table_args__ = (Index("ix_notify_outbox_channel_status", "channel", "status"),)

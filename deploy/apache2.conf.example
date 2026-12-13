@@ -24,7 +24,9 @@
 
   ProxyPreserveHost On
   RequestHeader set X-Forwarded-Proto "https"
-  # mod_proxy already adds X-Forwarded-For. The panel only needs the client address from it.
+  # The panel takes the client address from X-Real-IP only (never from X-Forwarded-For). "set" replaces
+  # whatever the client sent, so nobody can choose the address that gets counted or banned. Needs mod_headers.
+  RequestHeader set X-Real-IP "expr=%{REMOTE_ADDR}"
 
   # Uploading a client (up to CLIENT_UPLOAD_MAX_MB, 1 GiB by default) and downloading the official
   # one from GitHub (about 150 MB, done while the request waits) need a long timeout, and the upload

@@ -11,15 +11,17 @@ from datetime import timedelta
 import pyotp
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from . import events
 from .config import get_settings
 from .db import utcnow
 from .models import (
-    AdminSession, AuditAlarm, AuditConn, AuditFile, AuditNonce, DownloadGrant, EmailToken, LoginAttempt, PendingClientLogin, User,
+    AdminSession, AuditAlarm, AuditConn, AuditFile, AuditNonce, DownloadGrant, EmailToken, IpBan, LoginAttempt, PendingClientLogin, User,
 )
 from .i18n import Text
+from .validate import ASCII_DIGITS
 
 _ph = PasswordHasher()  # Argon2id, default parameters (RFC 9106 low-memory)
 _DUMMY_HASH = _ph.hash(secrets.token_hex(16))
@@ -82,7 +84,7 @@ def totp_uri(secret: str, username: str) -> str:
 
 def check_totp(secret: str, code: str, last_step: int) -> int | None:
     """Returns the step used if valid (and not already used), otherwise None."""
-    code = "".join(ch for ch in (code or "") if ch.isdigit())
+    code = "".join(ch for ch in (code or "") if ch in ASCII_DIGITS)   # not isdigit(): "²" would pass
     if len(code) != 6 or not secret:
         return None
     totp = pyotp.TOTP(secret)
@@ -110,20 +112,47 @@ def ip_key(ip: str) -> str:
     return str(addr)
 
 
+_LOGIN_FAILS = {"bad_credentials", "disabled", "locked", "totp"}   # the sign-in failures worth a notification
+# failures that never count toward an IP ban (they still get their LoginAttempt row, the sign-in history):
+# - email_unverified: the right password for an address that isn't confirmed yet, not an attack;
+# - captcha: a failed captcha says nothing about the address (Cloudflare outage, wrong hostname for the keys),
+#   and counting it could ban the administrators from the whole site.
+_NOT_COUNTED = {"email_unverified", "captcha"}
+NAME_SHOWN = 16   # an unknown user name longer than this is masked in the middle in notifications
+NAME_MAX = 32
+
+
+def masked_name(typed: str) -> str:
+    """An unknown user name as notifications show it. People sometimes type their password there, so a name
+    longer than NAME_SHOWN keeps only its first 3 and last 2 characters; short names stay readable."""
+    name = " ".join((typed or "").split())[:NAME_MAX]
+    if len(name) <= NAME_SHOWN:
+        return name
+    return name[:3] + "…" + name[-2:]
+
+
+# where a failed attempt comes from -> the reason it counts as for the built-in protection (ipguard)
+_GUARD_REASON = {"admin": "admin", "client": "client", "email": "account", "reset": "account",
+                 "download": "download"}
+
+
 def record_attempt(db: Session, source: str, username: str, ip: str, success: bool, reason: str = "") -> None:
+    from . import ipguard
     db.add(LoginAttempt(source=source, username=username[:64], ip=ip, ip_key=ip_key(ip),
                         success=success, reason=reason))
-
-
-def ip_blocked(db: Session, ip: str) -> bool:
-    s = get_settings()
-    since = utcnow() - timedelta(minutes=s.fail_window_minutes)
-    n = db.scalar(
-        select(func.count()).select_from(LoginAttempt).where(
-            LoginAttempt.ip_key == ip_key(ip), LoginAttempt.success.is_(False), LoginAttempt.created_at >= since
-        )
-    )
-    return (n or 0) >= s.max_fail_per_ip
+    if success:
+        return
+    if reason not in _NOT_COUNTED:
+        if source in _GUARD_REASON:
+            ipguard.fail(db, ip, _GUARD_REASON[source])
+    if source in ("admin", "client") and reason in _LOGIN_FAILS:
+        name = username.strip().lower()[:64]
+        known = db.scalar(select(User.id).where(User.username == name)) is not None
+        if known:
+            if ipguard.notice_allowed():
+                events.emit("user.login_failed", db, username=name, ip=ip, source=source, reason=reason)
+        elif ipguard.first_in_window(ip, "login_failed_unknown") and ipguard.notice_allowed():
+            events.emit("security.login_failed_unknown", db, username=masked_name(username), ip=ip, source=source)
 
 
 # Separate counters: failures from the RustDesk client (no captcha) don't lock the admin panel.
@@ -137,16 +166,20 @@ def user_locked(user: User | None, scope: str = "admin") -> bool:
     return bool(until and until > utcnow())
 
 
-def register_failure(user: User | None, scope: str = "admin") -> None:
+def register_failure(user: User | None, scope: str = "admin", db: Session | None = None) -> None:
     if not user:
         return
     s = get_settings()
     cnt_f, lock_f = _FIELDS[scope]
     n = (getattr(user, cnt_f) or 0) + 1
+    locked = False
     if n >= s.max_fail_per_user:
         setattr(user, lock_f, utcnow() + timedelta(minutes=s.lockout_minutes))
         n = 0
+        locked = True
     setattr(user, cnt_f, n)
+    if locked and db is not None:
+        events.emit("user.locked", db, username=user.username, source=scope)
 
 
 def register_success(user: User, scope: str = "admin") -> None:
@@ -162,6 +195,7 @@ def prune(db: Session) -> None:
     now = utcnow()
     db.query(EmailToken).filter(EmailToken.created_at < now - timedelta(days=7)).delete()
     db.query(LoginAttempt).filter(LoginAttempt.created_at < now - timedelta(days=90)).delete()
+    db.query(IpBan).filter(IpBan.until < now - timedelta(days=90)).delete()
     db.query(AuditNonce).filter(AuditNonce.created_at < now - timedelta(days=2)).delete()
     db.query(PendingClientLogin).filter(PendingClientLogin.created_at < now - timedelta(hours=1)).delete()
     db.query(DownloadGrant).filter(DownloadGrant.expires_at < now).delete()

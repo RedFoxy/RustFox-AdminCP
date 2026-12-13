@@ -13,7 +13,7 @@ from jinja2 import pass_context
 from markupsafe import Markup
 from sqlalchemy.orm import Session, joinedload
 
-from . import accounts, client_config, i18n
+from . import accounts, client_config, i18n, validate
 from .config import get_settings
 from .version import __version__
 from .db import get_db, utcnow
@@ -43,6 +43,11 @@ def _fmt_dt(dt) -> str:
 
 
 templates.env.filters["dt"] = _fmt_dt
+# stored values put back into a form: without control characters (old rows, client data), so saving the form
+# unchanged passes the same checks as a new value
+templates.env.filters["oneline"] = lambda s: validate.clean_line(s, 10_000)
+templates.env.filters["multiline"] = lambda s: validate.clean_block(s, 10_000)
+templates.env.filters["port"] = validate.port_or_blank
 templates.env.globals["conn_types"] = {0: "Remote desktop", 1: "File transfer", 2: "Port forward/RDP", 3: "Camera", 4: "Terminal"}
 templates.env.globals["file_dirs"] = {0: "From the remote PC", 1: "To the remote PC"}
 templates.env.globals["alarm_types"] = {
@@ -52,8 +57,10 @@ templates.env.globals["alarm_types"] = {
 }
 
 
-def client_ip(request: Request) -> str:
-    """Real IP: nginx sets X-Real-IP; we trust it only if the connection comes from a private network."""
+def client_address(request) -> tuple[str, bool]:
+    """(real IP, whether it came from X-Real-IP). nginx sets X-Real-IP; we trust it only if the connection comes
+    from a private network. Without it the address is the direct peer: when that is private, it is usually the
+    reverse proxy itself, shared by every request."""
     peer = request.client.host if request.client else ""
     try:
         trusted = ipaddress.ip_address(peer).is_private or ipaddress.ip_address(peer).is_loopback
@@ -63,10 +70,15 @@ def client_ip(request: Request) -> str:
         real = request.headers.get("x-real-ip", "").strip()
         if real:
             try:
-                return str(ipaddress.ip_address(real))
+                return str(ipaddress.ip_address(real)), True
             except ValueError:
                 pass
-    return peer
+    return peer, False
+
+
+def client_ip(request: Request) -> str:
+    """Real IP of the request (see client_address)."""
+    return client_address(request)[0]
 
 
 class NeedLogin(Exception):
@@ -216,8 +228,14 @@ def render(request: Request, name: str, ctx: dict | None = None, status: int = 2
     ctx.setdefault("me", sess.user if sess else None)
     ctx.setdefault("csrf", sess.csrf_token if sess else "")
     ctx.setdefault("is_admin", bool(sess and sess.user.is_admin))
-    ctx.setdefault("msg", MESSAGES.get(request.query_params.get("m", ""), ""))
+    if ctx["is_admin"] and sess.stage == "full":
+        from . import admincp_update
+        ctx.setdefault("admincp_update", admincp_update.available())
+    m = request.query_params.get("m", "")
+    ctx.setdefault("msg", "" if m in WARNINGS else MESSAGES.get(m, ""))
+    ctx.setdefault("warning", MESSAGES[m] if m in WARNINGS else "")
     ctx["msg"] = i18n.localize(ctx["msg"], _.lang)
+    ctx["warning"] = i18n.localize(ctx["warning"], _.lang)
     ctx["error"] = i18n.localize(ctx.get("error"), _.lang)
     ctx["_"] = _
     ctx["lang"] = _.lang
@@ -227,10 +245,24 @@ def render(request: Request, name: str, ctx: dict | None = None, status: int = 2
     return templates.TemplateResponse(request, name, ctx, status_code=status)
 
 
+def bad_request_page(request: Request, error):
+    """The 400 page for a value the server refuses (see validate.py): the message and a way back."""
+    back = request.headers.get("referer", "")
+    path = urlparse(back).path if same_origin(request) and back else ""
+    return render(request, "bad_request.html", {"error": error, "back": validate.local_path(path, "/admin/")}, 400)
+
+
+WARNINGS = {"broadcast_no_email"}   # MESSAGES shown in the warning banner: done, but not all of it
+
 MESSAGES = {
     "saved": "Changes saved.",
     "created": "Created.",
     "deleted": "Deleted.",
+    "unlocked": "The user is unlocked.",
+    "ip_unblocked": "The address is unblocked.",
+    "ip_banned": "The ban is on.",
+    "ip_listed": "Added to the list.",
+    "ip_unlisted": "Removed from the list.",
     "revoked": "Access revoked.",
     "pwd": "Password updated.",
     "dl_on": "Public download turned on.",
@@ -244,6 +276,8 @@ MESSAGES = {
     "verify_limit": "Too many confirmation emails in the last hour: try again later.",
     "nomail": "Outgoing email is not set up (Settings), so the confirmation email could not be sent.",
     "created_nomail": "User created, but outgoing email is not set up: they can't sign in until they confirm their email. Set up email in Settings, then press \"Resend confirmation email\".",
+    "broadcast_queued": "The message is queued and goes out within moments.",
+    "broadcast_no_email": "The message is queued for Telegram, but outgoing email is not set up, so no email was sent.",
     "forbidden": "That page is for administrators only.",
     "totp_reset": "Two-step verification reset: the user will set it up again at the next sign-in.",
     "lang": "Language changed.",

@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="{{ lang }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>{{ _("Address blocked") }} · RustFox AdminCP</title>
+<link rel="icon" href="/static/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<main class="narrow">
+<img class="logo" src="/static/logo.svg" alt="" width="72" height="72">
+<h1>{{ _("Address blocked") }}</h1>
+<div class="card">
+  <p>{{ message }}</p>
+  <p class="muted">{{ _("Too many failed attempts came from it, or an administrator blocked it. If you think this is a mistake, contact the administrator of this server.") }}</p>
+</div>
+</main>
+</body>
+</html>

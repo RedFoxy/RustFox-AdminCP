@@ -14,6 +14,7 @@ os.environ.update({
     "KEY_FILE": os.path.join(_tmp, "id_ed25519.pub"),
     "UPDATE_KEY_FILE": os.path.join(_tmp, "update-signing.key"),
     "CLIENTS_DIR": os.path.join(_tmp, "clients"),
+    "SECURITY_LOG_FILE": os.path.join(_tmp, "logs", "security.log"),
 })
 with open(os.environ["KEY_FILE"], "w") as f:
     f.write("TESTKEYabc123=\n")
@@ -42,9 +43,20 @@ def fresh_db(monkeypatch):
     Base.metadata.drop_all(eng)
     Base.metadata.create_all(eng)
 
-    from app import bootstrap, config, settings_store
+    from app import bootstrap, config, security_log, settings_store
+    security_log.reset()
+    security_log._state["warned"] = False
+    shutil.rmtree(os.path.dirname(os.environ["SECURITY_LOG_FILE"]), ignore_errors=True)
     config.apply_overrides({})
     monkeypatch.setattr(bootstrap, "ensure_first_admin", lambda db: None)  # tests create their own users
+
+    from app import ipguard, notify_send, official_mirror
+    ipguard.reset()   # counters, bans and lists in memory: each test starts clean
+    official_mirror.reset_net_state()
+
+    async def no_sender():   # the tests run the sending rounds themselves, never in the background
+        return None
+    monkeypatch.setattr(notify_send, "notify_loop", no_sender)
     settings_store._loaded_at = 0.0
 
     async def fake_verify(token, ip, action="admin_login", secret=None):
@@ -75,6 +87,11 @@ def make_user(db, username="admin", pw=ADMIN_PW, admin=True, totp=True, group_id
         u.totp_enabled = True
     db.add(u)
     db.commit()
+    if group_id is not None:
+        from app.models import UserGroup
+        db.add(UserGroup(user_id=u.id, group_id=group_id))
+        u.primary_group_id = group_id
+        db.commit()
     return u
 
 
@@ -104,3 +121,17 @@ def admin_login(client, db, username="admin"):
     r = client.post("/admin/2fa", data={"code": code, "csrf": get_csrf(page.text)}, follow_redirects=False)
     assert r.status_code == 303 and r.headers["location"] == "/admin/"
     return client
+
+
+@pytest.fixture
+def mail_on(db, monkeypatch):
+    """Outgoing email set up (saved like the panel does, so a settings reload keeps it); nothing is really
+    sent: the list returned collects (to, subject, body, lang)."""
+    from app import mailer, settings_store
+    settings_store.put_value(db, settings_store.PREFIX + "smtp_host", "smtp.example.com")
+    settings_store.put_value(db, settings_store.PREFIX + "smtp_from", "RustFox <noreply@example.com>")
+    db.commit()
+    settings_store.load(db)
+    sent = []
+    monkeypatch.setattr(mailer, "send", lambda to, subject, body, lang="en", s=None: sent.append((to, subject, body, lang)))
+    return sent

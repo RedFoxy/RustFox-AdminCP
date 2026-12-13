@@ -166,7 +166,7 @@ def test_address_book_legacy_endpoints(client, db):
 
 
 def test_group_visibility(client, db):
-    g = Group(name="Famiglia")
+    g = Group(name="Famiglia", share_member_devices=True)
     db.add(g)
     db.commit()
     tok_a = token_for(client, db, "anna", group_id=g.id)
@@ -301,7 +301,30 @@ def test_download_bruteforce_blocked(client, db):
     client_config.set_download_enabled(db, True)
     db.commit()
     anon = _anon()
-    for _ in range(20):
-        _try_dl(anon, "000000")
-    code, _ = client_config.current_otp(db)
-    assert _try_dl(anon, code).status_code == 429
+    anon.headers["X-Real-IP"] = "198.51.100.98"
+    for _ in range(10):
+        assert _try_dl(anon, "000000").status_code == 400
+    assert anon.get("/download").status_code == 403   # banned: even the right code can't be tried now
+    assert anon.post("/download", data={"code": client_config.current_otp(db)[0]}).status_code == 403
+
+
+def test_client_api_groups_and_peers(client, db):
+    from app.models import GroupInclude, UserGroup
+    tecnici, a = Group(name="Tecnici 1", sees_unassigned=True), Group(name="Cliente A")
+    db.add_all([tecnici, a])
+    db.commit()
+    db.add(GroupInclude(group_id=a.id, included_group_id=tecnici.id))
+    db.commit()
+    tok = token_for(client, db, "red", group_id=tecnici.id)
+    red = db.query(User).filter_by(username="red").one()
+    cli = make_user(db, username="cli", pw=USER_PW, admin=False, totp=False, group_id=a.id)
+    db.add_all([Device(rd_id="1", hostname="g", group_id=a.id), Device(rd_id="2", hostname="p", user_id=red.id),
+                Device(rd_id="3", hostname="o")])
+    db.commit()
+    groups = client.get("/api/device-group/accessible", headers=auth(tok)).json()
+    assert [g["name"] for g in groups["data"]] == ["Cliente A", "Tecnici 1", "Not assigned"]
+    peers = client.get("/api/peers", headers=auth(tok)).json()["data"]
+    by_id = {p["id"]: p["device_group_name"] for p in peers}
+    assert by_id["1"] == "Cliente A" and by_id["2"] == "Tecnici 1" and by_id["3"] == "Not assigned"
+    users = client.get("/api/users", headers=auth(tok)).json()["data"]
+    assert sorted(u["name"] for u in users) == ["cli", "red"]   # direct members of red's effective groups

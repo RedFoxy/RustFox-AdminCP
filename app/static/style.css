@@ -80,7 +80,7 @@ main.narrow .card { padding: 28px; box-shadow: var(--shadow); }
 label { display: block; margin-bottom: 14px; font-weight: 500; color: var(--fg); }
 label.check { display: flex; gap: 8px; align-items: flex-start; font-weight: 400; }
 input, select, button, .button, textarea { font: inherit; }
-input:not([type=checkbox]):not([type=radio]):not([type=file]), select {
+input:not([type=checkbox]):not([type=radio]):not([type=file]), select, textarea:not(.copy) {
   display: block; width: 100%; margin-top: 5px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 6px;
   background: var(--card); color: var(--fg); transition: border-color .15s, box-shadow .15s; }
 input:not([type=checkbox]):not([type=radio]):focus, select:focus, textarea:focus {
@@ -185,3 +185,7 @@ table.versions td, table.versions th { white-space: nowrap; }
 .card.modes label { display: block; margin-bottom: 12px; font-weight: 400; }
 .warn-text { color: var(--warn, #9a6700); }
 .modes .unlock { display: block; margin-top: 4px; }
+h2.unassigned, table.unassigned, tr.unassigned td { font-style: italic; }
+h2.unassigned { color: var(--muted); }
+fieldset.groups { border: 1px solid var(--line); border-radius: 8px; margin: 0 0 12px; padding: 8px 12px; }
+fieldset.groups legend { color: var(--muted); font-size: .8rem; padding: 0 6px; }

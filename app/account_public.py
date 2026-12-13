@@ -8,11 +8,11 @@ from fastapi.responses import RedirectResponse
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import accounts, client_config, i18n, turnstile
+from . import accounts, client_config, i18n, turnstile, validate
 from .config import get_settings
 from .db import get_db, utcnow
 from .models import LoginAttempt
-from .security import ip_blocked, ip_key, password_problem, record_attempt
+from .security import ip_key, password_problem, record_attempt
 from .web import audit, client_ip, load_session, pre_ok, render_with_pre, set_lang_cookie
 
 router = APIRouter(prefix="/account")
@@ -41,8 +41,6 @@ def verify_submit(request: Request, token: str = Form("", max_length=200), pre: 
     ip = client_ip(request)
     if not pre_ok(request, pre):
         return _page(request, "account_verify.html", {"error": "This page expired: open the link from the email again."}, 400)
-    if ip_blocked(db, ip):
-        return _page(request, "account_verify.html", {"error": "Too many failed attempts. Please try again later."}, 429)
     t = accounts.valid_token(db, token, "verify")
     user = accounts.confirm_email(db, t) if t else None
     if not user:
@@ -72,8 +70,6 @@ async def forgot_submit(request: Request, bg: BackgroundTasks, email: str = Form
     ctx = {"action": RESET_ACTION, "mail_ok": get_settings().mail_configured}
     if not pre_ok(request, pre):
         return _page(request, "account_forgot.html", {**ctx, "error": "This page expired, please try again."}, 400)
-    if ip_blocked(db, ip):
-        return _page(request, "account_forgot.html", {**ctx, "error": "Too many failed attempts. Please try again later."}, 429)
     if not await turnstile.verify(cf_token, ip, RESET_ACTION):
         record_attempt(db, "reset", "", ip, False, "captcha")
         db.commit()
@@ -108,8 +104,6 @@ async def reset_submit(request: Request, bg: BackgroundTasks, token: str = Form(
     ctx = {"action": RESET_ACTION}
     if not pre_ok(request, pre):
         return _page(request, "account_reset.html", {**ctx, "error": "This page expired: open the link from the email again."}, 400)
-    if ip_blocked(db, ip):
-        return _page(request, "account_reset.html", {**ctx, "error": "Too many failed attempts. Please try again later."}, 429)
     if not await turnstile.verify(cf_token, ip, RESET_ACTION):
         record_attempt(db, "reset", "", ip, False, "captcha")
         db.commit()
@@ -160,17 +154,9 @@ for _old, _new in _OLD_PATHS.items():
 
 # ---------------------------------------------------------------- language switch
 
-def _safe_next(url: str) -> str:
-    """Only paths on this site: no scheme, no //host, no backslashes or control characters."""
-    if (not url or not url.startswith("/") or url.startswith("//") or "\\" in url
-            or any(ord(c) < 32 for c in url) or len(url) > 500):
-        return "/admin/"
-    return url
-
-
 @misc_router.get("/lang/{code}")
 def set_language(code: str, request: Request, next: str = "/admin/", db: Session = Depends(get_db)):
-    target = _safe_next(next)
+    target = validate.local_path(next)   # only paths on this site
     if not i18n.valid(code):
         return RedirectResponse(target, status_code=303)
     sess = load_session(request, db)

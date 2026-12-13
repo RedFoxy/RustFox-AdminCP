@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Protection") }} · RustFox AdminCP{% endblock %}
+{% block content %}
+<h1>{{ _("Protection") }}</h1>
+<p class="muted">{{ _("The panel bans an address on its own when too many failed attempts come from it in a short time. Whitelisted addresses and this machine (127.0.0.1, ::1) are never banned.") }}
+<a href="/admin/blocked-ips">{{ _("See the blocked addresses, the whitelist and the blacklist") }}</a></p>
+
+<form method="post" class="card">
+  {{ csrf_field() }}
+  <h3>{{ _("Address bans") }}</h3>
+  <table class="settings">
+  {% for it in bans %}{% set f = it.f %}
+  <tr><td><label for="f-{{ f.name }}">{{ _(f.label) }}</label>{% if f.help %}<div class="muted small">{{ _(f.help) }}</div>{% endif %}</td>
+  <td><input id="f-{{ f.name }}" name="{{ f.name }}" value="{{ it.value }}" type="number" min="{{ f.lo }}" max="{{ f.hi }}" required></td></tr>
+  {% endfor %}
+  </table>
+  <h3>{{ _("What counts as a failed attempt") }}</h3>
+  <p class="muted small">{{ _("The right password for an email address that isn't confirmed yet never counts.") }}</p>
+  {% for it in counts %}{% set f = it.f %}
+  <label class="check"><input type="checkbox" name="{{ f.name }}" value="1"{% if it.on %} checked{% endif %}> {{ _(f.label) }}</label>
+  {% if f.help %}<p class="muted small">{{ _(f.help) }}</p>{% endif %}
+  {% endfor %}
+  <button class="primary">{{ _("Save") }}</button>
+</form>
+{% endblock %}

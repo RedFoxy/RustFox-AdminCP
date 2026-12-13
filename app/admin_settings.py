@@ -6,6 +6,7 @@ import asyncio
 from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
 from sqlalchemy.orm import Session
 
+from . import events
 from . import settings_store as st
 from . import mailer, turnstile
 from .i18n import Text
@@ -14,6 +15,7 @@ from .db import get_db
 from .web import audit, check_csrf, client_ip, current_user, lang_of, redirect, render, require_admin, tr
 
 router = APIRouter(prefix="/admin/settings", dependencies=[Depends(check_csrf), Depends(require_admin)])
+SETTINGS_FIELDS = [f for f in st.FIELDS if f.group not in st.PROTECTION_GROUPS]   # the others: Protection page
 
 
 def _page(request: Request, db: Session, error: str = "", status: int = 200, typed: dict | None = None,
@@ -22,7 +24,7 @@ def _page(request: Request, db: Session, error: str = "", status: int = 200, typ
     s, base = get_settings(), base_settings()
     typed = typed or {}
     groups: dict[str, list] = {}
-    for f in st.FIELDS:
+    for f in SETTINGS_FIELDS:
         value = typed[f.name] if f.name in typed and f.kind != "secret" else getattr(s, f.name)
         groups.setdefault(f.group, []).append({
             "f": f, "value": value, "env": getattr(base, f.name), "source": st.source(f.name)})
@@ -39,8 +41,8 @@ def _page(request: Request, db: Session, error: str = "", status: int = 200, typ
 
 def _form_values(form) -> tuple[dict[str, str], set[str]]:
     """The settings fields sent with the form, and the ones to put back to the .env value."""
-    values = {f.name: str(form.get(f.name, "")) for f in st.FIELDS if f.name in form}
-    return values, {str(v) for v in form.getlist("reset")} & set(st.BY_NAME)
+    values = {f.name: str(form.get(f.name, "")) for f in SETTINGS_FIELDS if f.name in form}
+    return values, {str(v) for v in form.getlist("reset")} & {f.name for f in SETTINGS_FIELDS}
 
 
 @router.get("")
@@ -58,6 +60,7 @@ async def settings_save(request: Request, db: Session = Depends(get_db)):
         return _page(request, db, e, 400)
     if changed:
         audit(db, request, current_user(request), "settings_edit", ", ".join(changed))
+        events.emit("settings.changed", db, fields=list(changed), by=current_user(request).username)   # names only, never values
     db.commit()
     st.load(db)
     return redirect("/admin/settings?m=saved")

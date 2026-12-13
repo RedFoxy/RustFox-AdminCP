@@ -8,8 +8,8 @@
 {% if not b.personal and can_manage %}
 <form method="post" action="/admin/ab/{{ b.id }}" class="card row">
   {{ csrf_field() }}
-  <input name="name" value="{{ b.name }}" maxlength="64" required>
-  <input name="note" value="{{ b.note }}" maxlength="255" placeholder="{{ _("Note") }}">
+  <input name="name" value="{{ b.name|oneline }}" maxlength="64" required>
+  <input name="note" value="{{ b.note|oneline }}" maxlength="255" placeholder="{{ _("Note") }}">
   <button class="small">{{ _("Save") }}</button>
 </form>
 {% elif b.personal %}
@@ -56,7 +56,7 @@
 {% for t in tags %}
 <tr><td>{% if can_write %}<form method="post" action="/admin/ab/{{ b.id }}/tags/{{ t.id }}" class="row">
   {{ csrf_field() }}
-  <input name="name" value="{{ t.name }}" maxlength="64" required> <input type="color" name="color" value="{{ hexcolor(t.color) }}" class="color">
+  <input name="name" value="{{ t.name|oneline }}" maxlength="64" required> <input type="color" name="color" value="{{ hexcolor(t.color) }}" class="color">
   <button class="small">{{ _("Save") }}</button></form>{% else %}<span class="pill tag tag-{{ t.id }}">{{ t.name }}</span>{% endif %}</td>
 <td>{{ tag_count.get(t.name, 0) }}</td>
 <td>{% if can_write %}<form method="post" action="/admin/ab/{{ b.id }}/tags/{{ t.id }}/delete">{{ csrf_field() }}<button class="small danger">{{ _("Delete") }}</button></form>{% endif %}</td></tr>
@@ -77,7 +77,7 @@
 <tr><td>{% if r.user %}{{ _("user") }} <a href="/admin/users/{{ r.user.id }}">{{ r.user.username }}</a>{% elif r.group %}{{ _("group {name}", name=r.group.name) }}{% endif %}</td>
 <td><form method="post" action="/admin/ab/{{ b.id }}/rules/{{ r.id }}" class="row">
   {{ csrf_field() }}
-  <select name="rule">{% for k, v in rule_names.items() %}<option value="{{ k }}" {% if r.rule == k %}selected{% endif %}>{{ _(v) }}</option>{% endfor %}</select>
+  <select name="rule" required>{% for k, v in rule_names.items() %}<option value="{{ k }}" {% if r.rule == k %}selected{% endif %}>{{ _(v) }}</option>{% endfor %}</select>
   <button class="small">{{ _("Save") }}</button></form></td>
 <td><form method="post" action="/admin/ab/{{ b.id }}/rules/{{ r.id }}/delete">{{ csrf_field() }}<button class="small danger">{{ _("Remove") }}</button></form></td></tr>
 {% else %}<tr><td colspan="3" class="muted">{{ _("Not assigned: only administrators can see it.") }}</td></tr>{% endfor %}
@@ -88,7 +88,7 @@
     <optgroup label="{{ _("Groups") }}">{% for g in groups %}<option value="g:{{ g.id }}">{{ g.name }}</option>{% endfor %}</optgroup>
     <optgroup label="{{ _("Users") }}">{% for u in users %}<option value="u:{{ u.id }}">{{ u.username }}{% if u.display_name %} ({{ u.display_name }}){% endif %}</option>{% endfor %}</optgroup>
   </select>
-  <select name="rule">{% for k, v in rule_names.items() %}<option value="{{ k }}">{{ _(v) }}</option>{% endfor %}</select>
+  <select name="rule" required>{% for k, v in rule_names.items() %}<option value="{{ k }}">{{ _(v) }}</option>{% endfor %}</select>
   <button class="primary">{{ _("Assign") }}</button>
 </form>
 

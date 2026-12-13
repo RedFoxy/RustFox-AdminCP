@@ -3,21 +3,34 @@
 <h1>{{ _("Address books") }}</h1>
 {% if not is_admin %}
 <p class="muted">{{ _("These are the same address books you see in the RustDesk client: your personal one and the ones shared with you.") }}</p>
+<form method="get" class="search">
+  <select name="s">
+    <option value="">{{ _("All") }}</option>
+    {% for c in choices %}<option value="{{ c.key }}" {% if s == c.key %}selected{% endif %}>{{ c.title(lang) if c.kind != "group" else c.title }}</option>{% endfor %}
+  </select>
+  <button>{{ _("Filter") }}</button></form>
+{% for sec in sections %}
+<h2>{{ sec.title(lang) if sec.kind != "group" else sec.title }} <span class="muted">({{ sec.rows|length + (1 if sec.kind == "personal" else 0) }})</span></h2>
 <table><tr><th>{{ _("Address book") }}</th><th>{{ _("Contacts") }}</th><th>{{ _("Permission") }}</th><th>{{ _("Updated") }}</th></tr>
-<tr><td><a href="/admin/ab/{{ mine.id }}">{{ _("My address book") }}</a></td><td>{{ counts.get(mine.id, 0) }}</td><td>{{ _("full control") }}</td><td>{{ mine.updated_at|dt }}</td></tr>
-{% for b, r in books %}<tr><td><a href="/admin/ab/{{ b.id }}">{{ b.name }}</a> <span class="muted">{{ b.note }}</span></td><td>{{ counts.get(b.id, 0) }}</td><td>{{ _(rule_names[r]) }}</td><td>{{ b.updated_at|dt }}</td></tr>{% endfor %}
+{% if sec.kind == "personal" %}<tr><td><a href="/admin/ab/{{ mine.id }}">{{ _("My address book") }}</a></td><td>{{ counts.get(mine.id, 0) }}</td><td>{{ _("full control") }}</td><td>{{ mine.updated_at|dt }}</td></tr>{% endif %}
+{% for b, r in sec.rows %}<tr><td><a href="/admin/ab/{{ b.id }}">{{ b.name }}</a> <span class="muted">{{ b.note }}</span></td><td>{{ counts.get(b.id, 0) }}</td><td>{{ _(rule_names[r]) }}</td><td>{{ b.updated_at|dt }}</td></tr>
+{% else %}{% if sec.kind != "personal" %}<tr><td colspan="4" class="muted">{{ _("No shared address books yet.") }}</td></tr>{% endif %}{% endfor %}
 </table>
+{% else %}<p class="muted">{{ _("No address books here.") }}</p>{% endfor %}
 {% else %}
 <p class="muted">{{ _("Shared address books show up in the RustDesk client (Address book section, drop-down menu) for the users and groups you assign them to.") }}
 {{ _("Administrators always have full control over all of them. Every user also has a personal address book.") }}</p>
 
-<h2>{{ _("Shared address books") }}</h2>
+{% for sec in sections %}
+<h2>{{ sec.title(lang) if sec.kind != "group" else sec.title }} <span class="muted">({{ sec.rows|length + (1 if sec.kind == "personal" else 0) }})</span></h2>
 <table><tr><th>{{ _("Name") }}</th><th>{{ _("Note") }}</th><th>{{ _("Contacts") }}</th><th>{{ _("Assigned to") }}</th><th>{{ _("Updated") }}</th></tr>
-{% for b in shared %}
+{% if sec.kind == "personal" %}<tr><td><a href="/admin/ab/{{ mine.id }}">{{ _("My address book") }}</a></td><td></td><td>{{ counts.get(mine.id, 0) }}</td><td>{{ _("full control") }}</td><td>{{ mine.updated_at|dt }}</td></tr>{% endif %}
+{% for b in sec.rows %}
 <tr><td><a href="/admin/ab/{{ b.id }}">{{ b.name }}</a></td><td>{{ b.note }}</td><td>{{ counts.get(b.id, 0) }}</td>
 <td>{% for r in rules.get(b.id, []) %}{{ _("user {name}", name=r.user.username) if r.user else _("group {name}", name=r.group.name) }} ({{ _(rule_names[r.rule]) }}){% if not loop.last %}, {% endif %}{% else %}{{ _("administrators only") }}{% endfor %}</td><td>{{ b.updated_at|dt }}</td></tr>
-{% else %}<tr><td colspan="5" class="muted">{{ _("No shared address books yet.") }}</td></tr>{% endfor %}
+{% else %}{% if sec.kind != "personal" %}<tr><td colspan="5" class="muted">{{ _("No shared address books yet.") }}</td></tr>{% endif %}{% endfor %}
 </table>
+{% endfor %}
 <form method="post" action="/admin/ab/new" class="card row">
   {{ csrf_field() }}
   <input name="name" placeholder="{{ _("New address book name (e.g. Customers)") }}" maxlength="64" required>

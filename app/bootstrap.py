@@ -36,7 +36,7 @@ def ensure_first_admin(db) -> str | None:
     password = secrets.token_urlsafe(15)  # 20 characters
     db.add(User(username=username, display_name="Administrator", email=email,
                 password_hash=hash_password(password), is_admin=True, must_change_password=True,
-                verification_exempt=True))
+                verification_exempt=True, notify_all=True))
     db.commit()
     bar = "=" * 64
     log.warning("\n%s\n FIRST START: administrator created\n   username: %s\n   password: %s\n"

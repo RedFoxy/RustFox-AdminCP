@@ -33,7 +33,7 @@
     <a href="/admin/ab"{% if here.startswith("/admin/ab") %} class="active"{% endif %}>{{ _("Address books") }}</a>
     {% if is_admin %}{{ menu(_("People"), [("/admin/users", _("Users")), ("/admin/groups", _("Groups")), ("/admin/tokens", _("Client sign-ins"))]) }}{% endif %}
     {{ menu(_("Activity"), [("/admin/audit/conn", _("Connections")), ("/admin/audit/file", _("Files")), ("/admin/audit/alarm", _("Alarms")), ("/admin/log", _("Log"))]) }}
-    {% if is_admin %}{{ menu(_("System"), [("/admin/client", _("Install client")), ("/admin/settings", _("Settings"))]) }}{% endif %}
+    {% if is_admin %}{{ menu(_("System"), [("/admin/client", _("Install client")), ("/admin/notifications", _("Notifications")), ("/admin/protection", _("Protection")), ("/admin/blocked-ips", _("Blocked addresses")), ("/admin/settings", _("Settings"))]) }}{% endif %}
   </nav>
   <div class="who">
     {{ lang_menu() }}
@@ -52,9 +52,13 @@
 {% if is_admin and settings().turnstile_is_test %}
 <div class="banner warn">{{ _("Cloudflare Turnstile is using TEST keys, so the captcha always passes.") }} <a href="/admin/settings#turnstile">{{ _("Set the real keys in Settings") }}</a>.</div>
 {% endif %}
+{% if is_admin and admincp_update %}
+<div class="banner warn">{{ _("RustFox AdminCP {version} is available (you are on {current}).", version=admincp_update, current=version) }} <a href="https://github.com/RedFoxy/RustFox-AdminCP/releases/tag/v{{ admincp_update }}" rel="noopener" target="_blank">{{ _("See what's new") }}</a></div>
+{% endif %}
 {% endif %}
 <main class="{% block mainclass %}wide{% endblock %}">
 {% if msg %}<div class="banner ok">{{ msg }}</div>{% endif %}
+{% if warning %}<div class="banner warn">{{ warning }}</div>{% endif %}
 {% if error %}<div class="banner err">{{ error }}</div>{% endif %}
 {% block content %}{% endblock %}
 </main>

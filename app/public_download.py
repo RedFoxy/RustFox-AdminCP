@@ -12,11 +12,11 @@ from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
-from . import client_config, client_delivery, client_store as cs, i18n, turnstile
+from . import client_config, client_delivery, client_store as cs, events, i18n, ipguard, turnstile
 from .config import get_settings
 from .db import get_db, utcnow
 from .models import ClientFile, DownloadGrant
-from .security import ip_blocked, record_attempt
+from .security import record_attempt
 from .web import audit, client_ip, lang_of, pre_ok, render, render_with_pre
 
 router = APIRouter()
@@ -191,10 +191,6 @@ async def download_submit(
         return _page(request, db, "This page expired, please try again.", 400)
     if not client_config.download_enabled(db):
         return _page(request, db, status=404)
-    if ip_blocked(db, ip):
-        record_attempt(db, "download", "", ip, False, "ip_blocked")
-        db.commit()
-        return _page(request, db, "Too many failed attempts. Please try again later.", 429)
     if not await turnstile.verify(cf_token, ip, turnstile.DOWNLOAD_ACTION):
         record_attempt(db, "download", "", ip, False, "captcha")
         db.commit()
@@ -205,6 +201,8 @@ async def download_submit(
         # nothing to hand out right now: don't burn the code, the friendly page says what to do
         if not client_config.otp_valid(db, code):
             record_attempt(db, "download", "", ip, False, "bad_code")
+            if ipguard.notice_allowed():
+                events.emit("security.download_code_failed", db, ip=ip)
             db.commit()
             return _page(request, db, "Wrong or expired code: ask the person helping you for a new one.", 400)
         return _files_page(request, {"expired": False, "offers": [], "config": None, "auto": "", "system": "",
@@ -213,6 +211,8 @@ async def download_submit(
                                      "config_string": ""})
     if not client_config.check_and_consume_otp(db, code):
         record_attempt(db, "download", "", ip, False, "bad_code")
+        if ipguard.notice_allowed():
+            events.emit("security.download_code_failed", db, ip=ip)
         db.commit()
         return _page(request, db, "Wrong or expired code: ask the person helping you for a new one.", 400)
     record_attempt(db, "download", "", ip, True, "download")

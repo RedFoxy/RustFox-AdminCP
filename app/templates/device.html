@@ -25,17 +25,17 @@
 </div>
 <form method="post" class="card">
   {{ csrf_field() }}
-  <label>{{ _("Name (alias)") }} <input name="alias" value="{{ dev.alias }}" maxlength="128"></label>
-  <label>{{ _("Note") }} <input name="note" value="{{ dev.note }}" maxlength="255"></label>
+  <label>{{ _("Name (alias)") }} <input name="alias" value="{{ dev.alias|oneline }}" maxlength="128"></label>
+  <label>{{ _("Note") }} <input name="note" value="{{ dev.note|oneline }}" maxlength="255"></label>
   {% if is_admin %}<label>{{ _("Assigned user") }}
     <select name="user_id"><option value="">—</option>
     {% for u in users %}<option value="{{ u.id }}" {% if dev.user_id == u.id %}selected{% endif %}>{{ u.username }}</option>{% endfor %}
     </select></label>
   <label>{{ _("Group") }}
-    <select name="group_id"><option value="">{{ _("(same as the user's)") }}</option>
+    <select name="group_id"><option value="">{{ _("None (personal device)") }}</option>
     {% for g in groups %}<option value="{{ g.id }}" {% if dev.group_id == g.id %}selected{% endif %}>{{ g.name }}</option>{% endfor %}
     </select></label>
-  {% else %}<p class="muted">{{ _("User: {user}. Group: {group}.", user=(dev.user.username if dev.user else "—"), group=(dev.group.name if dev.group else (dev.user.group.name if dev.user and dev.user.group else "—"))) }}</p>{% endif %}
+  {% else %}<p class="muted">{{ _("User: {user}. Group: {group}.", user=(dev.user.username if dev.user else "—"), group=(dev.group.name if dev.group else (owner_group.name if owner_group else (_("Not assigned") if not dev.user else "—")))) }}</p>{% endif %}
   <button class="primary">{{ _("Save") }}</button>
 </form>
 </div>

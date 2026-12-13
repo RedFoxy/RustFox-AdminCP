@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import hashlib
-import re
 import secrets
 from pathlib import Path
 
@@ -13,6 +12,7 @@ from sqlalchemy.orm import Session
 from starlette.requests import ClientDisconnect
 
 from . import client_config, client_delivery as cd, client_store as cs, events, i18n, official_mirror, update_signing
+from . import validate as v
 from .config import get_settings
 from .db import get_db
 from .i18n import Text, UserError
@@ -27,11 +27,10 @@ ARCHS = ("x86_64", "aarch64", "x86", "armv7", "universal")
 FORMATS = ("exe", "msi", "dmg", "deb", "rpm", "appimage", "apk", "flatpak")   # AppImage is stored lower-case
 PLATFORM_NAMES = {"windows": "Windows", "macos": "macOS", "linux": "Linux", "android": "Android"}
 SEEN_KEY = "clients.official_latest_seen"
-XYZ_RE = re.compile(r"^\d+\.\d+\.\d+$")
 
 
-def _xyz(v: str) -> tuple:
-    return tuple(int(n) for n in v.split("."))
+def _xyz(version: str) -> tuple:
+    return tuple(int(n) for n in version.split("."))
 
 
 def next_versions(db) -> list[str]:
@@ -42,7 +41,7 @@ def next_versions(db) -> list[str]:
     if newest:
         bases.append(max((r.version.split("+")[0] for r in newest), key=_xyz))
     seen = get_value(db, SEEN_KEY).strip()
-    if XYZ_RE.match(seen) and (not bases or _xyz(seen) > _xyz(bases[0])):
+    if v.version(seen) and (not bases or _xyz(seen) > _xyz(bases[0])):
         bases.append(seen)
     return [cs.next_custom_version(db, b) for b in bases] or ["X.Y.Z+001"]
 
@@ -83,7 +82,7 @@ def _page(request: Request, db: Session, error=None, status: int = 200):
         "update_problem": cs.update_url_problem(), "public_url_setting": get_settings().public_url,
         "update_url": cs.update_base_url(db), "update_key": update_signing.public_key_b64(),
         "official_notice": _official_notice(db),
-        "next_versions": nexts, "next_hint": nexts[0] if XYZ_RE.match(nexts[0].split("+")[0]) else "",
+        "next_versions": nexts, "next_hint": nexts[0] if v.version(nexts[0].split("+")[0]) else "",
         "delivery_mode": cd.get_mode(db), "nginx_prefix": cd.nginx_prefix(db), "apache_dir": cd.apache_dir(db),
         "max_mb": get_settings().client_upload_max_mb, "error": error,
     }, status)
@@ -133,7 +132,7 @@ def client_download_toggle(request: Request, enable: str = Form(""), db: Session
 # ---------------------------------------------------------------- mode
 
 @router.post("/mode")
-def set_mode(request: Request, mode: str = Form(""), db: Session = Depends(get_db)):
+def set_mode(request: Request, mode: v.Line[20] = "", db: Session = Depends(get_db)):
     try:
         cs.set_mode(db, mode)
     except cs.StoreError as e:
@@ -171,11 +170,8 @@ async def upload(request: Request, kind: str = "", version: str = "", platform: 
     limit = get_settings().client_upload_max_mb * 1024 * 1024
     too_big = Text("The file is larger than the limit of {mb} MB. Raise CLIENT_UPLOAD_MAX_MB, and the limit "
                    "of your proxy, if you need bigger files.", mb=get_settings().client_upload_max_mb)
-    try:
-        if int(request.headers.get("content-length", "0")) > limit:
-            return _json_error(request, too_big, 413)
-    except ValueError:
-        pass
+    if (v.plain_int(request.headers.get("content-length", "0"), 0, 10**10) or 0) > limit:
+        return _json_error(request, too_big, 413)
     incoming = Path(get_settings().clients_dir) / ".incoming"
     incoming.mkdir(parents=True, exist_ok=True, mode=0o755)
     tmp = incoming / secrets.token_hex(16)
@@ -206,7 +202,8 @@ async def upload(request: Request, kind: str = "", version: str = "", platform: 
         except cs.StoreError as e:
             db.rollback()
             return _json_error(request, e)
-        events.emit("client_uploaded", kind=kind, version=version.strip(), file=f.file_name)
+        events.emit("clients.uploaded", db, kind=kind, version=version.strip(), file=f.file_name)
+        db.commit()
         return JSONResponse({"ok": True})
     finally:
         tmp.unlink(missing_ok=True)   # normally already moved; this catches every failure path
@@ -215,7 +212,7 @@ async def upload(request: Request, kind: str = "", version: str = "", platform: 
 # ---------------------------------------------------------------- versions
 
 @router.post("/release/{pk}/publish")
-def release_publish(pk: int, request: Request, db: Session = Depends(get_db)):
+def release_publish(pk: v.Id, request: Request, db: Session = Depends(get_db)):
     try:
         cs.publish(db, pk)
     except cs.StoreError as e:
@@ -223,12 +220,11 @@ def release_publish(pk: int, request: Request, db: Session = Depends(get_db)):
     rel = db.get(ClientRelease, pk)
     audit(db, request, _me(request), "client_publish", f"{rel.kind} {rel.release_id}")
     db.commit()
-    events.emit("client_published", kind=rel.kind, release_id=rel.release_id)
     return redirect("/admin/client?m=client_published#versions")
 
 
 @router.post("/release/{pk}/delete")
-def release_delete(pk: int, request: Request, db: Session = Depends(get_db)):
+def release_delete(pk: v.Id, request: Request, db: Session = Depends(get_db)):
     rel = db.get(ClientRelease, pk)
     detail = f"{rel.kind} {rel.release_id}" if rel else str(pk)
     try:
@@ -241,7 +237,7 @@ def release_delete(pk: int, request: Request, db: Session = Depends(get_db)):
 
 
 @router.post("/file/{pk}/delete")
-def file_delete(pk: int, request: Request, db: Session = Depends(get_db)):
+def file_delete(pk: v.Id, request: Request, db: Session = Depends(get_db)):
     f = db.get(ClientFile, pk)
     detail = f"{f.release.kind} {f.release.release_id} {f.file_name}" if f else str(pk)
     try:
@@ -286,8 +282,8 @@ def key_rotate(request: Request, db: Session = Depends(get_db)):
     if rel:
         cs.write_metadata(db, rel, cs.update_base_url(db))   # sign the metadata again with the new key
     audit(db, request, _me(request), "client_update_key_rotate")
+    events.emit("clients.update_key_rotated", db)
     db.commit()
-    events.emit("client_update_key_rotated")
     return redirect("/admin/client?m=client_key_rotated#updates")
 
 
@@ -298,7 +294,7 @@ def _delivery_value(mode: str, nginx_prefix: str, apache_dir: str) -> str:
 
 
 @router.post("/delivery")
-def delivery_set(request: Request, mode: str = Form(""), nginx_prefix: str = Form(""), apache_dir: str = Form(""),
+def delivery_set(request: Request, mode: v.Line[20] = "", nginx_prefix: v.Line[255] = "", apache_dir: v.Line[255] = "",
                  db: Session = Depends(get_db)):
     try:
         if mode not in cd.MODES:
@@ -312,7 +308,7 @@ def delivery_set(request: Request, mode: str = Form(""), nginx_prefix: str = For
 
 
 @router.post("/delivery/test")
-def delivery_test(request: Request, mode: str = Form(""), nginx_prefix: str = Form(""), apache_dir: str = Form(""),
+def delivery_test(request: Request, mode: v.Line[20] = "", nginx_prefix: v.Line[255] = "", apache_dir: v.Line[255] = "",
                   db: Session = Depends(get_db)):
     if mode not in ("nginx", "apache"):
         return _fail(request, db, UserError("Choose nginx or Apache to run the test."))

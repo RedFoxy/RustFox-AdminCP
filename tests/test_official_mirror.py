@@ -64,13 +64,13 @@ def test_rejects_bad_signature(db):
     http = _github("1.5.5", meta, sig, {})
     seen = []
     orig = events.emit
-    events.emit = lambda name, **kw: seen.append(name)
+    events.emit = lambda name, *a, **kw: seen.append(name)
     try:
         with pytest.raises(cs.StoreError):
             om.fetch_latest(db, "admin", http)
     finally:
         events.emit = orig
-    assert "official_verify_failed" in seen
+    assert "clients.official_failed" in seen
     assert db.query(ClientRelease).count() == 0
     assert not _incoming()
 
@@ -170,12 +170,12 @@ def test_check_latest_sets_notice(client, db, monkeypatch):
     http = httpx.Client(transport=httpx.MockTransport(
         lambda r: httpx.Response(200, json={"tag_name": "1.5.6"})))
     seen = []
-    monkeypatch.setattr(events, "emit", lambda name, **kw: seen.append((name, kw)))
+    monkeypatch.setattr(events, "emit", lambda name, *a, **kw: seen.append((name, kw)))
     assert om.check_latest(db, http) == "1.5.6"
     db.commit()
     assert "official-notice" in client.get("/admin/client").text
     assert om.check_latest(db, http) == "1.5.6"
-    assert [n for n, _ in seen].count("official_available") == 1
+    assert [n for n, _ in seen].count("clients.official_available") == 1
 
 
 def test_no_notice_when_up_to_date(client, db):
@@ -236,3 +236,84 @@ def test_lock_released_after_failure(db):
     for _ in range(2):   # the second call must not hit "already running"
         with pytest.raises(cs.StoreError, match="GitHub can't be reached"):
             om.fetch_latest(db, "admin", httpx.Client(transport=httpx.MockTransport(boom)))
+
+
+def test_failed_fetch_cleanup_does_not_emit_clients_deleted(db, monkeypatch):
+    key = Ed25519PrivateKey.generate()
+    monkeypatch.setattr(update_signing, "OFFICIAL_PUBLIC_KEY", _pub(key))
+    files = {"rustdesk-1.5.5-x86_64.exe": b"MZ" + b"a" * 50, "rustdesk-1.5.5-x86_64.msi": b"ok" * 20}
+    meta = _meta("1.5.5", files)
+    http = _github("1.5.5", meta, _sign(key, meta), files)
+    real, calls, seen = cs.add_file, [], []
+
+    def flaky(*a, **kw):
+        calls.append(1)
+        if len(calls) == 2:
+            raise cs.StoreError("boom")
+        return real(*a, **kw)
+    monkeypatch.setattr(cs, "add_file", flaky)
+    monkeypatch.setattr(events, "emit", lambda name, *a, **kw: seen.append(name))
+    with pytest.raises(cs.StoreError):
+        om.fetch_latest(db, "admin", http)
+    assert db.query(ClientRelease).count() == 0   # the partial release was removed...
+    assert "clients.deleted" not in seen          # ...without telling anyone
+
+
+def test_github_down_is_notified_once_per_failing_streak(db, monkeypatch):
+    seen = []
+    monkeypatch.setattr(events, "emit", lambda name, *a, **kw: seen.append((name, kw)))
+
+    def boom(req):
+        raise httpx.ConnectError("no route")
+    down = httpx.Client(transport=httpx.MockTransport(boom))
+    up = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(200, json={"tag_name": "1.5.6"})))
+    failed = lambda: [kw for n, kw in seen if n == "clients.official_failed"]
+    for _ in range(3):   # the hourly check, then a manual download: one notice
+        with pytest.raises(cs.StoreError):
+            om.check_latest(db, down)
+    with pytest.raises(cs.StoreError):
+        om.fetch_latest(db, "admin", down)
+    assert len(failed()) == 1 and failed()[0]["reason"] == "github_unreachable" and failed()[0]["detail"] == "ConnectError"
+    om.check_latest(db, up)   # GitHub answers again: the streak is over
+    with pytest.raises(cs.StoreError):
+        om.check_latest(db, down)
+    assert len(failed()) == 2
+
+
+def _failures(monkeypatch):
+    seen = []
+    monkeypatch.setattr(events, "emit", lambda name, *a, **kw: seen.append((name, kw)))
+    return lambda: [kw["reason"] for n, kw in seen if n == "clients.official_failed"]
+
+
+def test_notice_re_arms_when_the_tag_list_answers_even_if_the_download_stops(db, monkeypatch):
+    failed = _failures(monkeypatch)
+    down = httpx.Client(transport=httpx.MockTransport(lambda r: (_ for _ in ()).throw(httpx.ConnectError("x"))))
+    # the tag list answers, then the signature check fails: the download stops, but GitHub is reachable
+    half = httpx.Client(transport=httpx.MockTransport(
+        lambda r: httpx.Response(200, json={"tag_name": "1.5.6"}) if str(r.url) == om.RELEASES_API
+        else httpx.Response(200, content=b"junk")))
+    with pytest.raises(cs.StoreError):
+        om.check_latest(db, down)
+    with pytest.raises(cs.StoreError):
+        om.fetch_latest(db, "admin", half)   # stops at the signature, for a reason that isn't the network
+    with pytest.raises(cs.StoreError):
+        om.check_latest(db, down)
+    assert failed().count("github_unreachable") == 2   # re-armed by the tag list answer
+
+
+def test_unreachable_and_invalid_data_are_different_reasons(db, monkeypatch):
+    failed = _failures(monkeypatch)
+    down = httpx.Client(transport=httpx.MockTransport(lambda r: (_ for _ in ()).throw(httpx.ConnectError("x"))))
+    junk = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(200, content=b"<html>oops")))
+    wrong = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(200, json=["not", "an", "object"])))
+    om.reset_net_state()
+    with pytest.raises(cs.StoreError):
+        om.check_latest(db, down)
+    om.reset_net_state()
+    with pytest.raises(cs.StoreError):
+        om.check_latest(db, junk)
+    om.reset_net_state()
+    with pytest.raises(cs.StoreError):
+        om.check_latest(db, wrong)
+    assert failed() == ["github_unreachable", "github_invalid_data", "github_invalid_data"]

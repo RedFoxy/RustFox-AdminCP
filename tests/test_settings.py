@@ -113,7 +113,8 @@ def test_cli_reset_settings(client, db, capsys):
     assert get_settings().lockout_minutes == 99
     assert main(["reset-settings"]) == 0
     db.expire_all()
-    from app.db import CONN_MIGRATED
-    assert {s.key for s in db.query(Setting)} - {CONN_MIGRATED} == {"download_otp_gen"}   # only cfg.* and pending.* go
+    from app.db import CONN_MIGRATED, IP_SETTINGS_MIGRATED, MULTI_GROUP_MIGRATED, NOTIFY_ALL_MIGRATED
+    migrated = {CONN_MIGRATED, MULTI_GROUP_MIGRATED, NOTIFY_ALL_MIGRATED, IP_SETTINGS_MIGRATED}
+    assert {s.key for s in db.query(Setting)} - migrated == {"download_otp_gen"}   # only cfg.* and pending.* go
     settings_store.load(db)
     assert get_settings().lockout_minutes == config.base_settings().lockout_minutes

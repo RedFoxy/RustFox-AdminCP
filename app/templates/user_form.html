@@ -16,7 +16,11 @@
   <p class="muted small">{{ _("Emails to this user are written in this language.") }}</p>
   <label>{{ _("Note") }} <input name="note" value="{{ form.note if form else '' }}" maxlength="255"></label>
   <label>{{ _("Password (at least 12 characters)") }} <input name="password" type="password" autocomplete="new-password" required minlength="12" maxlength="256"></label>
-  <label>{{ _("Group") }} <select name="group_id"><option value="">—</option>{% for g in groups %}<option value="{{ g.id }}">{{ g.name }}</option>{% endfor %}</select></label>
+  <fieldset class="groups"><legend>{{ _("Groups") }}</legend>
+    {% for g in groups %}<label class="check"><input type="checkbox" name="groups" value="{{ g.id }}" {% if g.id in sel %}checked{% endif %}> {{ g.name }}</label>
+    {% else %}<p class="muted small">{{ _("No groups yet.") }}</p>{% endfor %}</fieldset>
+  <label>{{ _("Primary group") }} <select name="primary_group_id"><option value="">—</option>{% for g in groups %}<option value="{{ g.id }}" {% if primary == g.id %}selected{% endif %}>{{ g.name }}</option>{% endfor %}</select></label>
+  <p class="muted small">{{ _("The primary group is the one shown in lists and in the client for personal devices. It has to be one of the checked groups, otherwise the first of them is used.") }}</p>
   <label>{{ _("Level") }} <select name="is_admin">
     <option value="">{{ _("User: uses the client, and in the panel sees only their own devices, connections, log and address books") }}</option>
     <option value="1">{{ _("Administrator: sees and manages everything (users, groups, server settings)") }}</option></select></label>
@@ -29,7 +33,7 @@
 <div class="grid2">
 <form method="post" action="/admin/users/{{ u.id }}" class="card">
   {{ csrf_field() }}
-  <label>{{ _("Display name") }} <input name="display_name" value="{{ u.display_name }}" maxlength="128"></label>
+  <label>{{ _("Display name") }} <input name="display_name" value="{{ u.display_name|oneline }}" maxlength="128"></label>
   <label>{{ _("Email") }} <input name="email" type="email" value="{{ u.pending_email or u.email }}" maxlength="254" {% if not u.verification_exempt %}required{% endif %}></label>
   <p class="small">{% if u.pending_email %}<span class="pill">{{ _("pending") }}</span> {{ _("New address {new}. {old} stays in use until it's confirmed.", new=u.pending_email, old=u.email) }}
   {% elif u.email and u.email_verified_at %}<span class="pill on">{{ _("verified") }}</span> {{ u.email_verified_at|dt }}
@@ -38,11 +42,16 @@
   {% if u.verification_exempt %}<br><span class="muted">{{ _("This account is exempt from verification (first administrator, created from the shell, or created before email verification existed).") }}</span>{% endif %}</p>
   <label>{{ _("Language") }} {{ language_select(u.language) }}</label>
   <p class="muted small">{{ _("Emails to this user are written in this language.") }}</p>
-  <label>{{ _("Note") }} <input name="note" value="{{ u.note }}" maxlength="255"></label>
-  <label>{{ _("Group") }} <select name="group_id"><option value="">—</option>{% for g in groups %}<option value="{{ g.id }}" {% if u.group_id == g.id %}selected{% endif %}>{{ g.name }}</option>{% endfor %}</select></label>
+  <label>{{ _("Note") }} <input name="note" value="{{ u.note|oneline }}" maxlength="255"></label>
+  <fieldset class="groups"><legend>{{ _("Groups") }}</legend>
+    {% for g in groups %}<label class="check"><input type="checkbox" name="groups" value="{{ g.id }}" {% if g.id in sel %}checked{% endif %}> {{ g.name }}</label>
+    {% else %}<p class="muted small">{{ _("No groups yet.") }}</p>{% endfor %}</fieldset>
+  <label>{{ _("Primary group") }} <select name="primary_group_id"><option value="">—</option>{% for g in groups %}<option value="{{ g.id }}" {% if primary == g.id %}selected{% endif %}>{{ g.name }}</option>{% endfor %}</select></label>
+  <p class="muted small">{{ _("The primary group is the one shown in lists and in the client for personal devices. It has to be one of the checked groups, otherwise the first of them is used.") }}</p>
   <label>{{ _("Level") }} <select name="is_admin">
     <option value="" {% if not u.is_admin %}selected{% endif %}>{{ _("User") }}</option>
     <option value="1" {% if u.is_admin %}selected{% endif %}>{{ _("Administrator") }}</option></select></label>
+  {% if u.is_admin %}<label class="check"><input type="checkbox" name="notify_all" value="1" {% if u.notify_all %}checked{% endif %}> {{ _("Send this administrator every notification by email, whatever the groups and the profile say") }}</label>{% endif %}
   <label class="check"><input type="checkbox" name="active" value="1" {% if u.active %}checked{% endif %}> {{ _("Active (disabling the account revokes its client sign-ins)") }}</label>
   <button class="primary">{{ _("Save") }}</button>
 </form>
@@ -58,6 +67,13 @@
 {% if u.pending_email or (u.email and not u.email_verified_at) %}
 <form method="post" action="/admin/users/{{ u.id }}/send-verification" class="card">{{ csrf_field() }}
   <button>{{ _("Resend verification email") }}</button> <span class="muted small">{{ _("to {email}", email=(u.pending_email or u.email)) }}</span></form>
+{% endif %}
+{% if lock %}
+<div class="card">
+  <h3>{{ _("Locked until {time} UTC", time=lock.until.strftime("%H:%M")) }}</h3>
+  <p class="muted">{% if lock.panel and lock.client %}{{ _("Too many failed sign-ins in the panel and from the RustDesk client.") }}{% elif lock.panel %}{{ _("Too many failed sign-ins in the panel.") }}{% else %}{{ _("Too many failed sign-ins from the RustDesk client.") }}{% endif %}</p>
+  <form method="post" action="/admin/users/{{ u.id }}/unlock">{{ csrf_field() }}<button>{{ _("Unlock") }}</button></form>
+</div>
 {% endif %}
 <div class="card">
   <h3>{{ _("Two-step verification: on") if u.totp_enabled else _("Two-step verification: off") }}</h3>

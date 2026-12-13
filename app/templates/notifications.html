@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% from "_notify_rules.html" import rules_tables with context %}
+{% block title %}{{ _("Notifications") }} · RustFox AdminCP{% endblock %}
+{% block content %}
+<h1>{{ _("Notifications") }}</h1>
+<p class="muted">{{ _("Who gets told about what. Telegram messages go out grouped once a minute, and emails as a summary at the interval you choose below.") }}</p>
+
+<div class="grid2">
+<form method="post" action="/admin/notifications/telegram" class="card">
+  {{ csrf_field() }}
+  <h3>{{ _("Telegram") }}</h3>
+  <label>{{ _("Bot token") }} <input name="token" type="password" autocomplete="new-password" maxlength="256" placeholder="{{ _('set') if token_set else _('not set') }}"></label>
+  <p class="muted small">{{ _("The token is never shown again. Leave the field empty to keep the current one.") }}</p>
+  {% if token_set %}<label class="check"><input type="checkbox" name="clear_token" value="1"> {{ _("Remove the token") }}</label>{% endif %}
+  <label>{{ _("General chat") }} <input name="chat" value="{{ chat }}" maxlength="128" placeholder="-1001234567890 / @channel"></label>
+  <p class="muted small">{{ _("The chat ID (it can be negative) or @name. Groups without a chat of their own use this one.") }}</p>
+  <button class="primary">{{ _("Save") }}</button>
+</form>
+<div>
+<form method="post" action="/admin/notifications/email" class="card">
+  {{ csrf_field() }}
+  <h3>{{ _("Email") }}</h3>
+  {% if not n_ctx.mail_ok %}<div class="banner warn">{{ _("Outgoing email is not set up, so the Email boxes are off.") }} <a href="/admin/settings#mail">{{ _("Set it up in Settings") }}</a>.</div>{% endif %}
+  <label>{{ _("Send summaries every") }} <select name="interval" required>
+    {% for m in intervals %}<option value="{{ m }}" {% if m == interval %}selected{% endif %}>{% if m == 15 %}{{ _("15 minutes") }}{% elif m == 60 %}{{ _("1 hour") }}{% elif m == 360 %}{{ _("6 hours") }}{% else %}{{ _("24 hours") }}{% endif %}</option>{% endfor %}</select></label>
+  <button class="primary">{{ _("Save") }}</button>
+</form>
+<form method="post" action="/admin/notifications/test" class="card">
+  {{ csrf_field() }}
+  <h3>{{ _("Test message") }}</h3>
+  <label>{{ _("Send it to") }} <select name="chat" required><option value="general">{{ _("The general chat") }}</option>
+    {% for g in groups %}<option value="{{ g.id }}">{{ g.name }}</option>{% endfor %}</select></label>
+  <button>{{ _("Send test message") }}</button>
+</form>
+</div>
+</div>
+
+<form method="post" action="/admin/notifications/rules" class="card">
+  {{ csrf_field() }}
+  <h2>{{ _("General rules") }}</h2>
+  <p class="muted small">{{ _("These apply to administrators and to the groups set to \"General rules\". \"Required\" means the recipients can't switch the email off in their profile.") }}</p>
+  {{ rules_tables(n_ctx) }}
+  <button class="primary">{{ _("Save rules") }}</button>
+</form>
+
+<div class="card">
+  <h2>{{ _("Groups") }}</h2>
+  <table>
+    <tr><th>{{ _("Group") }}</th><th>{{ _("Server notifications") }}</th><th>{{ _("Device notifications") }}</th><th>{{ _("Telegram chat") }}</th></tr>
+    {% for g in groups %}
+    <tr><td><a href="/admin/groups/{{ g.id }}">{{ g.name }}</a></td>
+      {% for mode in (g.notify_server, g.notify_device) %}<td>{% if mode == "custom" %}{{ _("Custom rules") }}{% elif mode == "general" %}{{ _("General rules") }}{% else %}{{ _("Off") }}{% endif %}</td>{% endfor %}
+      <td>{{ g.telegram_chat or "—" }}</td></tr>
+    {% else %}<tr><td colspan="4" class="muted">{{ _("No groups yet.") }}</td></tr>{% endfor %}
+  </table>
+</div>
+
+<form method="post" action="/admin/notifications/broadcast" class="card">
+  {{ csrf_field() }}
+  <h2>{{ _("Announcement") }}</h2>
+  <p class="muted small">{{ _("Goes out right away, ignoring the summaries and the profile preferences. Plain text only. Email goes to the active direct members of the chosen groups, once per person. Telegram goes to the groups' chats, or to the general chat for everyone and for groups without a chat.") }}</p>
+  <label>{{ _("Subject") }} <input name="subject" maxlength="200" required value="{{ form.subject if form else '' }}"></label>
+  <label>{{ _("Message") }} <textarea name="body" rows="5" maxlength="3000" required>{{ form.body if form else "" }}</textarea></label>
+  <label>{{ _("Channel") }} <select name="channel" required>
+    {% for k, v in (("both", _("Email and Telegram")), ("email", _("Email")), ("telegram", _("Telegram"))) %}<option value="{{ k }}" {% if form and form.channel == k %}selected{% endif %}>{{ v }}</option>{% endfor %}</select></label>
+  <fieldset class="groups"><legend>{{ _("Recipients") }}</legend>
+    <label class="check"><input type="checkbox" name="target" value="all" {% if not form or "all" in form.target %}checked{% endif %}> {{ _("All users") }}</label>
+    {% for g in groups %}<label class="check"><input type="checkbox" name="target" value="{{ g.id }}" {% if form and g.id|string in form.target %}checked{% endif %}> {{ g.name }}</label>{% endfor %}
+  </fieldset>
+  <p class="muted small">{{ _("\"All users\" wins over the groups.") }}</p>
+  <button class="primary">{{ _("Send announcement") }}</button>
+</form>
+{% endblock %}

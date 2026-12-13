@@ -8,7 +8,7 @@
   <h3>{{ _("Change password") }}</h3>
   <label>{{ _("Current password") }} <input name="current" type="password" autocomplete="current-password" required maxlength="256"></label>
   <label>{{ _("New password (at least 12 characters)") }} <input name="password" type="password" autocomplete="new-password" required minlength="12" maxlength="256"></label>
-  <label>{{ _("2FA code") }} <input name="code" inputmode="numeric" autocomplete="one-time-code" required maxlength="7"></label>
+  <label>{{ _("2FA code") }} <input name="code" inputmode="numeric" autocomplete="one-time-code" required maxlength="7" pattern="[0-9 ]{6,7}"></label>
   <button class="primary">{{ _("Change password") }}</button>
   <p class="muted">{{ _("Your other panel sessions and your client sign-ins will be signed out.") }}</p>
 </form>
@@ -31,6 +31,28 @@
   </label>
   <button>{{ _("Save") }}</button>
 </form>
+{% if notify_blocks or notify_all or not mail_ok %}
+<form method="post" action="/admin/account/notifications" class="card">
+  {{ csrf_field() }}
+  <h3>{{ _("Email notifications") }}</h3>
+  {% if not mail_ok %}<p class="muted">{{ _("Email isn't set up on this server, so no notification emails are sent.") }}</p>{% endif %}
+  {% if notify_all %}<p class="muted">{{ _("You get every notification by email. This can't be switched off here.") }}</p>
+  {% else %}
+  {% for b in notify_blocks %}
+  <h4>{{ b.name if b.name else _("General rules (administrators)") }}</h4>
+  {% for part in b.parts %}
+  {% if part.personal %}<p class="small"><strong>{{ _("Personal or unassigned devices") }}</strong></p>
+  {% elif part.name %}<p class="small"><strong>{{ _("Devices of {client}", client=part.name) }}</strong></p>{% endif %}
+  {% for s in part.rows %}
+  <label class="check"><input type="checkbox" name="o.{{ s.via_group_id or 0 }}.{{ s.target_group_id or 0 }}.{{ s.event }}" value="1"{% if s.enabled %} checked{% endif %}{% if s.forced or not mail_ok %} disabled{% endif %}>
+    {{ _(events_catalog[s.event].label) }}{% if s.forced %} <span class="muted">{{ _("Required, set by an administrator") }}</span>{% endif %}</label>
+  {% endfor %}
+  {% endfor %}
+  {% endfor %}
+  {% if notify_blocks %}<button{% if not mail_ok %} disabled{% endif %}>{{ _("Save") }}</button>{% else %}<p class="muted">{{ _("No group sends you notification emails.") }}</p>{% endif %}
+  {% endif %}
+</form>
+{% endif %}
 <div class="card">
   <h3>{{ _("Level: {level}", level=_("Administrator") if is_admin else _("User")) }}</h3>
   <p><a href="/admin/ab/user/{{ me.id }}">{{ _("My address book") }}</a></p>

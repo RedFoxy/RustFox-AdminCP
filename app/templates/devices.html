@@ -1,19 +1,30 @@
 {% extends "base.html" %}
 {% block content %}
 <h1>{{ _("Devices") }}</h1>
-<form method="get" class="search"><input name="q" value="{{ q }}" placeholder="{{ _("Search by ID, name, user…") }}"><button>{{ _("Search") }}</button></form>
-<table>
-<tr><th></th><th>{{ _("ID") }}</th><th>{{ _("Name") }}</th><th>{{ _("OS") }}</th><th>{{ _("Version") }}</th><th>{{ _("RustDesk user") }}</th><th>{{ _("Group") }}</th><th>{{ _("Last seen") }}</th><th>{{ _("IP") }}</th></tr>
-{% for d in rows %}
+<form method="get" class="search"><input name="q" value="{{ q }}" maxlength="100" placeholder="{{ _("Search by ID, name, user…") }}">
+  <select name="g">
+    <option value="">{{ _("All") }}</option>
+    <option value="personal" {% if g == "personal" %}selected{% endif %}>{{ _("Personal devices") }}</option>
+    {% for fg in filter_groups %}<option value="{{ fg.id }}" {% if g == fg.id|string %}selected{% endif %}>{{ fg.name }}</option>{% endfor %}
+    <option value="unassigned" {% if g == "unassigned" %}selected{% endif %}>{{ _("Not assigned") }}</option>
+  </select>
+  <button>{{ _("Search") }}</button></form>
+{% for s in sections %}
+<h2 class="{{ 'unassigned' if s.kind == 'unassigned' }}">{{ s.title(lang) if s.kind != "group" else s.title }} <span class="muted">({{ s.rows|length }})</span></h2>
+<table class="{{ 'unassigned' if s.kind == 'unassigned' }}">
+<tr><th></th><th>{{ _("ID") }}</th><th>{{ _("Name") }}</th><th>{{ _("OS") }}</th><th>{{ _("Version") }}</th><th>{{ _("Owner") if s.kind == "personal" else _("RustDesk user") }}</th><th>{{ _("Last seen") }}</th><th>{{ _("IP") }}</th></tr>
+{% for d in s.rows %}
 <tr>
   <td>{% if d.last_seen and d.last_seen >= cutoff %}<span class="dot on" title="{{ _("online") }}"></span>{% else %}<span class="dot" title="{{ _("offline") }}"></span>{% endif %}</td>
   <td><a href="/admin/devices/{{ d.id }}">{{ d.rd_id }}</a></td>
   <td>{{ d.alias or d.hostname }}{% if d.alias and d.hostname %} <span class="muted">({{ d.hostname }})</span>{% endif %}</td>
   <td>{{ d.os }}</td><td>{{ d.version }}</td>
   <td>{{ d.user.username if d.user else "—" }}</td>
-  <td>{{ d.group.name if d.group else (d.user.group.name if d.user and d.user.group else "—") }}</td>
   <td>{{ d.last_seen|dt }}</td><td>{{ d.last_ip }}</td>
 </tr>
-{% else %}<tr><td colspan="9" class="muted">{{ _("No devices yet. They show up here once a client set up with this server connects.") }}</td></tr>{% endfor %}
+{% endfor %}
 </table>
+{% else %}
+<table><tr><td class="muted">{{ _("No devices yet. They show up here once a client set up with this server connects.") }}</td></tr></table>
+{% endfor %}
 {% endblock %}

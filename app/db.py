@@ -57,6 +57,37 @@ def init_engine(url: str | None = None):
                 conn.execute(text("UPDATE audit_conn SET auth = replace(auth, :old, :new) WHERE auth LIKE :pat"),
                              {"new": new, "old": old, "pat": f"%{old}%"})
             conn.execute(text("INSERT INTO settings (key, value) VALUES (:k, '1')"), {"k": CONN_MIGRATED})
+        if ("groups", "share_member_devices") in added:
+            # groups that existed before keep showing the devices of their members
+            conn.execute(text("UPDATE groups SET share_member_devices = 1"))
+        if not conn.execute(text("SELECT 1 FROM settings WHERE key = :k"), {"k": MULTI_GROUP_MIGRATED}).first():
+            # the single group of each user becomes a membership and the primary group (once)
+            conn.execute(text("INSERT OR IGNORE INTO user_groups (user_id, group_id) "
+                              "SELECT id, group_id FROM users WHERE group_id IS NOT NULL"))
+            conn.execute(text("UPDATE users SET primary_group_id = group_id "
+                              "WHERE primary_group_id IS NULL AND group_id IS NOT NULL"))
+            conn.execute(text("INSERT INTO settings (key, value) VALUES (:k, '1')"), {"k": MULTI_GROUP_MIGRATED})
+        if not conn.execute(text("SELECT 1 FROM settings WHERE key = :k"), {"k": NOTIFY_ALL_MIGRATED}).first():
+            # the oldest administrator keeps hearing about everything (once: the admins can change it later)
+            conn.execute(text("UPDATE users SET notify_all = 1 "
+                              "WHERE id = (SELECT min(id) FROM users WHERE is_admin = 1)"))
+            conn.execute(text("INSERT INTO settings (key, value) VALUES (:k, '1')"), {"k": NOTIFY_ALL_MIGRATED})
+        if not conn.execute(text("SELECT 1 FROM settings WHERE key = :k"), {"k": IP_SETTINGS_MIGRATED}).first():
+            # an upgrade keeps the per-address limits it had (saved in the panel, or the old defaults) as the
+            # starting values of the built-in protection; a new install (no users, nothing saved) gets the new ones
+            saved = {k: v for k, v in conn.execute(text("SELECT key, value FROM settings WHERE key IN (:a, :b)"),
+                                                    {"a": IP_SETTINGS_MOVED[0][0], "b": IP_SETTINGS_MOVED[1][0]})}
+            upgrade = bool(saved) or conn.execute(text("SELECT 1 FROM users LIMIT 1")).first() is not None
+            for old, new, old_default, lo, hi in IP_SETTINGS_MOVED:
+                if upgrade:
+                    try:
+                        value = min(max(int(saved.get(old, old_default)), lo), hi)
+                    except ValueError:
+                        value = old_default
+                    conn.execute(text("INSERT OR IGNORE INTO settings (key, value) VALUES (:k, :v)"),
+                                 {"k": new, "v": str(value)})
+                conn.execute(text("DELETE FROM settings WHERE key = :k"), {"k": old})
+            conn.execute(text("INSERT INTO settings (key, value) VALUES (:k, '1')"), {"k": IP_SETTINGS_MIGRATED})
     return _engine
 
 
@@ -64,6 +95,12 @@ def init_engine(url: str | None = None):
 OBSOLETE_INDEXES = ("ix_login_attempts_ip_time", "ix_login_attempts_ip_key", "ix_audit_conn_nonce",
                     "ix_audit_file_nonce", "ix_audit_alarm_nonce")
 CONN_MIGRATED = "migrated.conn_english"
+MULTI_GROUP_MIGRATED = "migrated.multi_group"
+NOTIFY_ALL_MIGRATED = "migrated.notify_all"
+IP_SETTINGS_MIGRATED = "migrated.ip_settings"
+# (old settings key, new key, old default, lowest and highest value the new one accepts)
+IP_SETTINGS_MOVED = (("cfg.max_fail_per_ip", "cfg.ip_max_fail", 20, 3, 500),
+                     ("cfg.fail_window_minutes", "cfg.ip_window_minutes", 15, 1, 1440))
 
 
 def _sync_indexes(conn) -> None:

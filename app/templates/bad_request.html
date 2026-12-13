@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Not saved") }} · RustFox AdminCP{% endblock %}
+{% block content %}
+<h1>{{ _("Not saved") }}</h1>
+<div class="card">
+  <p>{{ _("Nothing was changed.") }}</p>
+  <p><a class="button" href="{{ back }}">{{ _("Go back") }}</a></p>
+</div>
+{% endblock %}

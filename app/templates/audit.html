@@ -2,7 +2,7 @@
 {% from "_macros.html" import conn_auth with context %}
 {% block content %}
 <h1>{{ _(title) }}</h1>
-<form method="get" class="search"><input name="q" value="{{ q }}" placeholder="{{ _("Filter by device ID") }}"><button>{{ _("Filter") }}</button></form>
+<form method="get" class="search"><input name="q" value="{{ q }}" maxlength="100" placeholder="{{ _("Filter by device ID") }}"><button>{{ _("Filter") }}</button></form>
 <table><tr>{% for col_key, label in cols %}<th>{{ _(label) }}</th>{% endfor %}</tr>
 {% for r in rows %}<tr>{% for c, col_label in cols %}<td>{% if c in ("created_at", "closed_at") %}{{ r[c]|dt }}{% elif c == "conn_type" %}{{ _(conn_types.get(r[c], r[c]|string)) }}{% elif c == "direction" %}{{ _(file_dirs.get(r[c], r[c]|string)) }}{% elif c == "alarm_type" %}{{ _(alarm_types.get(r[c], r[c]|string)) }}{% elif c == "action" %}{{ _(r[c] or "") }}{% elif c == "auth" %}{{ conn_auth(r[c]) }}{% elif c == "info" %}<code>{{ r[c] }}</code>{% else %}{{ r[c] }}{% endif %}</td>{% endfor %}</tr>
 {% else %}<tr><td colspan="{{ cols|length }}" class="muted">{{ _("No events yet.") }}</td></tr>{% endfor %}</table>

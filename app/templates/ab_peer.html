@@ -6,12 +6,12 @@
 <form method="post" class="card">
   {{ csrf_field() }}
   <div class="grid2"><div>
-  <label>{{ _("Alias") }} <input name="alias" value="{{ p.alias }}" maxlength="128"></label>
-  <label>{{ _("Note") }} <input name="note" value="{{ p.note }}" maxlength="1000"></label>
-  <label>{{ _("Computer name") }} <input name="hostname" value="{{ p.hostname }}" maxlength="255"></label>
-  <label>{{ _("System user") }} <input name="username" value="{{ p.username }}" maxlength="255"></label>
+  <label>{{ _("Alias") }} <input name="alias" value="{{ p.alias|oneline }}" maxlength="128"></label>
+  <label>{{ _("Note") }} <textarea name="note" rows="3" maxlength="1000">{{ p.note|multiline }}</textarea></label>
+  <label>{{ _("Computer name") }} <input name="hostname" value="{{ p.hostname|oneline }}" maxlength="255"></label>
+  <label>{{ _("System user") }} <input name="username" value="{{ p.username|oneline }}" maxlength="255"></label>
   <label>{{ _("Operating system") }} <select name="platform">{% for o in ["", "Windows", "Mac OS", "Linux", "Android"] %}<option value="{{ o }}" {% if p.platform == o %}selected{% endif %}>{{ o or "—" }}</option>{% endfor %}
-    {% if p.platform not in ["", "Windows", "Mac OS", "Linux", "Android"] %}<option selected>{{ p.platform }}</option>{% endif %}</select></label>
+    {% if p.platform not in ["", "Windows", "Mac OS", "Linux", "Android"] %}<option value="{{ p.platform|oneline|trim }}" selected>{{ p.platform|oneline|trim }}</option>{% endif %}</select></label>
   </div><div>
   {% if tags %}<fieldset class="tags"><legend>{{ _("Tags") }}</legend>{% for t in tags %}<label class="check"><input type="checkbox" name="tags" value="{{ t.name }}" {% if t.name in current %}checked{% endif %}> <span class="pill tag tag-{{ t.id }}">{{ t.name }}</span></label>{% endfor %}</fieldset>
   {% else %}<p class="muted">{{ _("This address book has no tags yet.") }}</p>{% endif %}
@@ -23,8 +23,8 @@
   {% endif %}
   {% if p.hash or p.password %}<label class="check"><input type="checkbox" name="clear_password" value="1"> {{ _("Remove the saved password") }}</label>{% endif %}
   <label class="check"><input type="checkbox" name="force_relay" value="1" {% if p.force_relay %}checked{% endif %}> {{ _("Always connect through the relay") }}</label>
-  <label>{{ _("RDP port") }} <input name="rdp_port" value="{{ p.rdp_port }}" maxlength="5" inputmode="numeric"></label>
-  <label>{{ _("RDP user") }} <input name="rdp_username" value="{{ p.rdp_username }}" maxlength="128"></label>
+  <label>{{ _("RDP port") }} <input name="rdp_port" value="{{ p.rdp_port|port }}" type="number" inputmode="numeric" min="1" max="65535"></label>
+  <label>{{ _("RDP user") }} <input name="rdp_username" value="{{ p.rdp_username|oneline }}" maxlength="128"></label>
   </div></div>
   <button class="primary">{{ _("Save") }}</button>
 </form>

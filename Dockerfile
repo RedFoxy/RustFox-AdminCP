@@ -11,6 +11,7 @@ COPY requirements-dev.txt .
 RUN pip install --root-user-action=ignore -r requirements-dev.txt
 COPY tests ./tests
 COPY scripts ./scripts
+COPY deploy ./deploy
 USER 10001
 CMD ["python", "-m", "pytest", "-q", "tests"]
 

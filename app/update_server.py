@@ -100,13 +100,13 @@ def official_file(request: Request, version: str, file_name: str, db: Session = 
 
 # Public probe used by the delivery test: serves only files the test itself put in CLIENTS_DIR/.probe/.
 probe_router = APIRouter()
-_PROBE_NAME = re.compile(r"^[0-9a-f]{1,64}\.bin$")
+_PROBE_NAME = re.compile(r"[0-9a-f]{1,64}\.bin")
 
 
 @probe_router.get("/clients/probe/{name}")
 def probe(request: Request, name: str, db: Session = Depends(get_db)) -> Response:
     under_test = client_delivery.probe_setting(db)
-    if under_test is None or not _PROBE_NAME.match(name):
+    if under_test is None or not _PROBE_NAME.fullmatch(name):
         raise HTTPException(404)
     path = Path(get_settings().clients_dir) / client_delivery.PROBE_DIR / name
     if not path.is_file():

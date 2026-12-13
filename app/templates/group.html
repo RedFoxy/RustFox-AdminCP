@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block content %}
+<p><a href="/admin/groups">← {{ _("Groups") }}</a></p>
+<h1>{{ g.name }}</h1>
+<form method="post" action="/admin/groups/{{ g.id }}" class="card row">
+  {{ csrf_field() }}<input type="hidden" name="back" value="group">
+  <input name="name" value="{{ g.name|oneline }}" maxlength="64" required> <input name="note" value="{{ g.note|oneline }}" maxlength="255" placeholder="{{ _("Note") }}">
+  <button class="small">{{ _("Save") }}</button>
+</form>
+<div class="grid2">
+<form method="post" action="/admin/groups/{{ g.id }}/members" class="card">
+  {{ csrf_field() }}
+  <h3>{{ _("Members") }}</h3>
+  <p class="muted small">{{ _("Direct members of this group. Users of the groups that include this one see its devices too.") }}</p>
+  {% for u in users %}<label class="check"><input type="checkbox" name="users" value="{{ u.id }}" {% if u.id in members %}checked{% endif %}> {{ u.username }}{% if u.display_name %} <span class="muted">({{ u.display_name }})</span>{% endif %}</label>
+  {% else %}<p class="muted">{{ _("No users yet.") }}</p>{% endfor %}
+  <button class="primary">{{ _("Save members") }}</button>
+</form>
+<div>
+<form method="post" action="/admin/groups/{{ g.id }}/includes" class="card">
+  {{ csrf_field() }}
+  <h3>{{ _("Included groups") }}</h3>
+  <p class="muted small">{{ _("The members of the included groups see the devices of this group. Only one level is allowed: a group that includes others can't be included, and an included group can't include others.") }}</p>
+  {% for o in others %}<label class="check"><input type="checkbox" name="included" value="{{ o.id }}" {% if o.id in included %}checked{% endif %}> {{ o.name }}</label>
+  {% else %}<p class="muted">{{ _("There are no other groups.") }}</p>{% endfor %}
+  <button class="primary">{{ _("Save included groups") }}</button>
+  {% if included_in %}<p class="muted small">{{ _("Included in: {names}", names=included_in|map(attribute="name")|join(", ")) }}</p>{% endif %}
+</form>
+<form method="post" action="/admin/groups/{{ g.id }}/options" class="card">
+  {{ csrf_field() }}
+  <h3>{{ _("Options") }}</h3>
+  <label class="check"><input type="checkbox" name="share_member_devices" value="1" {% if g.share_member_devices %}checked{% endif %}> {{ _("Show members the personal devices of the other members") }}</label>
+  <label class="check"><input type="checkbox" name="sees_unassigned" value="1" {% if g.sees_unassigned %}checked{% endif %}> {{ _("Can see the devices that are not assigned") }}</label>
+  <button class="primary">{{ _("Save options") }}</button>
+</form>
+</div>
+</div>
+{% block notifications %}
+{% from "_notify_rules.html" import rules_tables, rules_table with context %}
+<form method="post" action="/admin/groups/{{ g.id }}/notifications" class="card">
+  {{ csrf_field() }}
+  <h2>{{ _("Notifications") }}</h2>
+  <label>{{ _("Telegram chat of this group") }} <input name="telegram_chat" value="{{ g.telegram_chat }}" maxlength="128" placeholder="-1001234567890 / @channel"></label>
+  <p class="muted small">{{ _("Empty means the general chat. The bot has to be a member of the chat.") }}</p>
+  <div class="grid2">
+  {% for section, label, mode in (("server", _("Server notifications"), g.notify_server), ("device", _("Device notifications"), g.notify_device)) %}
+  <label>{{ label }} <select name="notify_{{ section }}" required>
+    {% for m, t in (("off", _("Off")), ("general", _("General rules")), ("custom", _("Custom rules"))) %}<option value="{{ m }}" {% if mode == m %}selected{% endif %}>{{ t }}</option>{% endfor %}</select></label>
+  {% endfor %}
+  </div>
+  {% for section, label, mode in (("server", _("Server notifications"), g.notify_server), ("device", _("Device notifications"), g.notify_device)) %}
+  {% if mode == "custom" %}<h3>{{ label }}</h3>
+  {{ rules_table(n_ctx.sections[section], n_ctx.rules, n_ctx.mail_ok) }}{% endif %}
+  {% endfor %}
+  {% if (g.notify_server == "custom" or g.notify_device == "custom") and not n_ctx.mail_ok %}<div class="banner warn">{{ _("Outgoing email is not set up, so the Email boxes are off.") }} <a href="/admin/settings#mail">{{ _("Set it up in Settings") }}</a>.</div>{% endif %}
+  <p class="muted small">{{ _("The custom tables show up once a section is saved as \"Custom rules\".") }}</p>
+  <button class="primary">{{ _("Save notifications") }}</button>
+</form>
+{% endblock %}
+{% endblock %}

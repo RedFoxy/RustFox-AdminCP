@@ -1,20 +1,30 @@
 {% extends "base.html" %}
 {% block content %}
 <h1>{{ _("Users") }} <a class="button" href="/admin/users/new">+ {{ _("New user") }}</a></h1>
-<table>
-<tr><th>{{ _("User") }}</th><th>{{ _("Name") }}</th><th>{{ _("Role") }}</th><th>{{ _("Group") }}</th><th>{{ _("Email") }}</th><th>{{ _("Language") }}</th><th>2FA</th><th>{{ _("Status") }}</th><th>{{ _("Last sign-in") }}</th></tr>
-{% for u in rows %}
+<form method="get" class="search">
+  <select name="g">
+    <option value="">{{ _("All") }}</option>
+    {% for fg in filter_groups %}<option value="{{ fg.id }}" {% if g == fg.id|string %}selected{% endif %}>{{ fg.name }}</option>{% endfor %}
+    <option value="unassigned" {% if g == "unassigned" %}selected{% endif %}>{{ _("Not assigned") }}</option>
+  </select>
+  <button>{{ _("Filter") }}</button></form>
+{% for s in sections %}
+<h2 class="{{ 'unassigned' if s.kind == 'unassigned' }}">{{ s.title(lang) if s.kind != "group" else s.title }} <span class="muted">({{ s.rows|length }})</span></h2>
+<table class="{{ 'unassigned' if s.kind == 'unassigned' }}">
+<tr><th>{{ _("User") }}</th><th>{{ _("Name") }}</th><th>{{ _("Role") }}</th><th>{{ _("Groups") }}</th><th>{{ _("Email") }}</th><th>{{ _("Language") }}</th><th>2FA</th><th>{{ _("Status") }}</th><th>{{ _("Last sign-in") }}</th></tr>
+{% for u in s.rows %}
 <tr>
   <td><a href="/admin/users/{{ u.id }}">{{ u.username }}</a></td>
   <td>{{ u.display_name }}</td>
   <td>{% if u.is_admin %}<span class="pill admin">{{ _("admin") }}</span>{% else %}{{ _("user") }}{% endif %}</td>
-  <td>{{ u.group.name if u.group else "—" }}</td>
+  <td>{{ group_names.get(u.id, [])|join(", ") or "—" }}</td>
   <td>{% if u.email_verified_at %}{{ u.email }}{% elif u.email %}{{ u.email }} <span class="pill off">{{ _("not verified yet") }}</span>{% else %}—{% endif %}</td>
   <td>{% if u.language and languages.get(u.language) %}{{ languages.get(u.language) }}{% else %}<span class="muted">{{ _("default") }}</span>{% endif %}</td>
   <td>{{ _("yes") if u.totp_enabled else _("no") }}</td>
-  <td>{% if not u.active %}<span class="pill off">{{ _("disabled") }}</span>{% elif u.locked_until %}<span class="pill off">{{ _("locked until {when}", when=u.locked_until|dt) }}</span>{% else %}{{ _("active") }}{% endif %}</td>
+  <td>{% if not u.active %}<span class="pill off">{{ _("disabled") }}</span>{% elif locks.get(u.id) %}<span class="pill off">{{ _("locked until {when}", when=locks[u.id]|dt) }}</span>{% else %}{{ _("active") }}{% endif %}</td>
   <td>{{ u.last_login_at|dt }}</td>
 </tr>
 {% endfor %}
 </table>
+{% else %}<p class="muted">{{ _("No users here.") }}</p>{% endfor %}
 {% endblock %}

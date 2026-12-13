@@ -12,14 +12,15 @@ from dataclasses import dataclass, replace
 
 from sqlalchemy import select
 
-from . import config
+from . import config, security_log
 from .i18n import LANGUAGES, UserError
 from .models import Setting
+from .validate import digits, has_control
 
 PREFIX = "cfg."
 PENDING = "pending."          # Turnstile keys waiting for their test
 RELOAD_SECONDS = 15           # periodic reload (e.g. after reset-settings from the shell)
-HOST_RE = re.compile(r"^[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?$")
+HOST_RE = re.compile(r"[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?")
 
 
 @dataclass(frozen=True)
@@ -37,6 +38,10 @@ class Field:
 
 G_SERVER, G_SESSIONS, G_PROTECT, G_MISC, G_MAIL = (
     "RustDesk server", "Sessions", "Sign-in protection", "General", "Outgoing email")
+# shown on the Protection page (/admin/protection), not on the Settings page
+G_BANS, G_COUNTS = "Address bans", "What counts as a failed attempt"
+PROTECTION_GROUPS = (G_BANS, G_COUNTS)
+ON_OFF = (("1", "Enabled"), ("0", "Disabled"))
 
 FIELDS = [
     Field("id_server", "ID server (hbbs)", "host", G_SERVER,
@@ -48,9 +53,31 @@ FIELDS = [
     Field("client_token_days", "Client sign-ins last (days)", "int", G_SESSIONS,
           "Sliding expiry: it renews as long as the client is used.", lo=1, hi=365),
     Field("max_fail_per_user", "Failed attempts before a user is locked", "int", G_PROTECT, lo=3, hi=50),
-    Field("max_fail_per_ip", "Failed attempts before an IP is blocked", "int", G_PROTECT, lo=5, hi=500),
-    Field("fail_window_minutes", "Counting window (minutes)", "int", G_PROTECT, lo=1, hi=1440),
     Field("lockout_minutes", "Lock duration (minutes)", "int", G_PROTECT, lo=1, hi=1440),
+    Field("security_log", "Security log for fail2ban", "choice", G_PROTECT,
+          "Writes one line per ban to /data/logs/security.log, so fail2ban on the host can block the same address.",
+          choices=(("1", "Enabled"), ("0", "Disabled"))),
+    Field("ip_max_fail", "Failed attempts before a ban", "int", G_BANS, lo=3, hi=500),
+    Field("ip_window_minutes", "Counting window (minutes)", "int", G_BANS,
+          "The count starts at the first failure and goes back to zero when the window ends.", lo=1, hi=1440),
+    Field("ip_ban_minutes", "Ban length (minutes)", "int", G_BANS, lo=1, hi=10080),
+    Field("ip_recidive_bans", "Bans before a long ban (0 = off)", "int", G_BANS,
+          "An address that gets this many bans within the period below gets a long ban instead.", lo=0, hi=20),
+    Field("ip_recidive_hours", "Period for counting bans (hours)", "int", G_BANS, lo=1, hi=720),
+    Field("ip_long_ban_days", "Long ban length (days)", "int", G_BANS, lo=1, hi=365),
+    Field("ip_count_admin", "Wrong password in the panel (also with two-step verification or a locked user)",
+          "choice", G_COUNTS, choices=ON_OFF),
+    Field("ip_count_client", "Wrong password from the RustDesk client", "choice", G_COUNTS, choices=ON_OFF),
+    Field("ip_count_account", "Failed password reset or email confirmation", "choice", G_COUNTS,
+          choices=ON_OFF),
+    Field("ip_count_download", "Wrong download code", "choice", G_COUNTS, choices=ON_OFF),
+    Field("ip_count_bad_request", "Malformed client token or API request", "choice", G_COUNTS,
+          "An empty or garbled token, one shorter than 16 or longer than 200 characters, and API requests that make no sense.",
+          choices=ON_OFF),
+    Field("ip_count_unknown_token", "Unknown client token that could be real", "choice", G_COUNTS,
+          "A token that looks like a real one (ours, another API server's, a JWT) but matches no sign-in. "
+          "Clients whose sign-in was lost (a deleted user, a restored backup, clients moved from another server) "
+          "send these too: an office behind one address could get banned.", choices=ON_OFF),
     Field("default_language", "Default language", "choice", G_MISC,
           "Used for visitors and for users who haven't picked a language. Each user can choose their own.",
           choices=tuple(LANGUAGES.items())),
@@ -108,6 +135,7 @@ def load(db) -> None:
             continue
     config.apply_overrides(values)
     _loaded_at = time.monotonic()
+    security_log.prepare()   # the log may have just been switched on: fail2ban needs the file to exist
 
 
 def maybe_reload(session_factory) -> None:
@@ -152,22 +180,23 @@ def validate(name: str, raw: str):
         from email.utils import parseaddr
         from .mailer import valid_email
         _, addr = parseaddr(raw)
-        if not valid_email(addr.lower()) or any(ord(c) < 32 for c in raw):
+        if not valid_email(addr.lower()) or has_control(raw):
             raise UserError("{field}: this isn't a valid address", field=f.label)
         return raw
     if f.kind == "host":
-        if not HOST_RE.match(raw):
+        if not HOST_RE.fullmatch(raw):
             raise UserError("{field}: enter a host name or IP address, optionally with :port", field=f.label)
         return raw
     if f.kind == "int":
-        try:
-            v = int(raw)
-        except ValueError:
-            raise UserError("{field}: must be a number", field=f.label) from None
+        if not digits(raw) or len(raw) > 10:   # ASCII digits only: int() would also take "١٢" or "1_0"
+            raise UserError("{field}: must be a number", field=f.label)
+        v = int(raw)
         if not f.lo <= v <= f.hi:
             raise UserError("{field}: between {lo} and {hi}", field=f.label, lo=f.lo, hi=f.hi)
+        if f.name == "ip_recidive_bans" and v == 1:
+            raise UserError("{field}: 0 turns it off, otherwise between 2 and {hi}", field=f.label, hi=f.hi)
         return v
-    if not f.lo <= len(raw) <= f.hi or any(ord(c) < 32 for c in raw):
+    if not f.lo <= len(raw) <= f.hi or has_control(raw):
         raise UserError("{field}: {lo} to {hi} characters", field=f.label, lo=f.lo, hi=f.hi)
     return raw
 

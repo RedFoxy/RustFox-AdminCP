@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Blocked addresses") }} · RustFox AdminCP{% endblock %}
+{% block content %}
+{% macro reasons(b) %}{% for r in b.reasons.split(",") if r %}{{ _(reason_labels[r]) if r in reason_labels else r }}{% if not loop.last %}, {% endif %}{% else %}{{ _("set by hand") if b.level == "manual" else "—" }}{% endfor %}{% endmacro %}
+<p><a href="/admin/log">← {{ _("Log") }}</a> · <a href="/admin/protection">{{ _("Protection") }}</a></p>
+<h1>{{ _("Blocked addresses") }}</h1>
+<p class="muted">{{ _("Your address right now: {ip}", ip=my_ip) }}</p>
+
+<div class="card">
+<h2>{{ _("Active bans") }}</h2>
+<p class="muted small">{{ _("Unblocking ends the ban now and the address starts counting from zero. The ban stays in the history below.") }}</p>
+<table><tr><th>{{ _("Address") }}</th><th>{{ _("Reason") }}</th><th>{{ _("Since") }}</th><th>{{ _("Until") }}</th><th>{{ _("Attempts") }}</th><th>{{ _("Refused requests") }}</th><th></th></tr>
+{% for row in active %}{% set b = row.b %}<tr>
+<td>{{ b.network }}{% if b.level == "long" %} <span class="pill off">{{ _("long ban") }}</span>{% elif b.level == "manual" %} <span class="pill">{{ _("by hand") }}</span>{% endif %}</td>
+<td>{{ reasons(b) }}</td><td>{{ b.created_at|dt }}</td><td>{{ b.until|dt }}</td><td>{{ b.attempts or "—" }}</td><td>{{ row.refused }}</td>
+<td class="row">
+<form method="post" action="/admin/blocked-ips/unban">{{ csrf_field() }}<input type="hidden" name="ban_id" value="{{ b.id }}"><button class="small">{{ _("Unblock") }}</button></form>
+<form method="post" action="/admin/blocked-ips/allow">{{ csrf_field() }}<input type="hidden" name="ban_id" value="{{ b.id }}"><input type="hidden" name="network" value="{{ b.network }}"><button class="small">{{ _("Add to the whitelist") }}</button></form>
+<form method="post" action="/admin/blocked-ips/deny">{{ csrf_field() }}<input type="hidden" name="network" value="{{ b.network }}"><button class="small danger">{{ _("Add to the blacklist") }}</button></form>
+</td></tr>
+{% if fail2ban and row.jail %}<tr><td colspan="7" class="muted small">{% if ":" in b.network %}{{ _("fail2ban bans single addresses, not this /64 network: if it blocked one of them too, unban that address with fail2ban-client.") }}{% else %}{{ _("If fail2ban blocked it too, unblock it there as well:") }} <code>fail2ban-client set {{ row.jail }} unbanip {{ b.network }}</code>{% endif %}</td></tr>{% endif %}
+{% else %}<tr><td colspan="7" class="muted">{{ _("No address is blocked right now.") }}</td></tr>{% endfor %}</table>
+</div>
+
+<form method="post" action="/admin/blocked-ips/ban" class="card">
+  {{ csrf_field() }}
+  <h2>{{ _("Ban by hand") }}</h2>
+  <div class="row">
+  <label>{{ _("IP address or network") }} <input name="network" required maxlength="64" placeholder="203.0.113.7 / 192.168.0.0/16"></label>
+  <label>{{ _("For (minutes)") }} <input name="minutes" type="number" inputmode="numeric" min="1" max="10080" value="60" required></label>
+  </div>
+  <button>{{ _("Ban") }}</button>
+</form>
+
+<div class="grid2">
+{% for kind, title, help in (("allow", _("Whitelist"), _("These addresses are never counted, banned or refused, not even by the blacklist.")), ("deny", _("Blacklist"), _("These addresses are always refused, until you remove them."))) %}
+<div class="card">
+  <h2>{{ title }}</h2>
+  <p class="muted small">{{ help }}</p>
+  <table><tr><th>{{ _("Address") }}</th><th>{{ _("Note") }}</th>{% if kind == "deny" %}<th>{{ _("Refused requests") }}</th>{% endif %}<th></th></tr>
+  {% for item in (allow if kind == "allow" else deny) %}{% set e = item.e if kind == "deny" else item %}<tr>
+  <td>{{ e.network }}</td><td>{{ e.note or "—" }}</td>{% if kind == "deny" %}<td>{{ item.refused }}</td>{% endif %}
+  <td><form method="post" action="/admin/blocked-ips/entry/delete">{{ csrf_field() }}<input type="hidden" name="entry_id" value="{{ e.id }}"><button class="small">{{ _("Remove") }}</button></form></td></tr>
+  {% else %}<tr><td colspan="4" class="muted">{{ _("The list is empty.") }}</td></tr>{% endfor %}</table>
+  <form method="post" action="/admin/blocked-ips/{{ kind }}">
+    {{ csrf_field() }}
+    <label>{{ _("IP address or network") }} <input name="network" required maxlength="64" placeholder="203.0.113.7 / 192.168.0.0/16"></label>
+    <label>{{ _("Note") }} <input name="note" maxlength="255"></label>
+    <button>{{ _("Add") }}</button>
+  </form>
+</div>
+{% endfor %}
+</div>
+
+<div class="card">
+<h2>{{ _("Recent bans that ended") }}</h2>
+<table><tr><th>{{ _("Address") }}</th><th>{{ _("Reason") }}</th><th>{{ _("Since") }}</th><th>{{ _("Ended") }}</th><th>{{ _("Attempts") }}</th></tr>
+{% for b in recent %}<tr><td>{{ b.network }}{% if b.level == "long" %} <span class="pill off">{{ _("long ban") }}</span>{% elif b.level == "manual" %} <span class="pill">{{ _("by hand") }}</span>{% endif %}</td>
+<td>{{ reasons(b) }}</td><td>{{ b.created_at|dt }}</td>
+<td>{% if b.closed_at %}{{ b.closed_at|dt }} ({{ _("unblocked") }}){% else %}{{ b.until|dt }}{% endif %}</td><td>{{ b.attempts or "—" }}</td></tr>
+{% else %}<tr><td colspan="5" class="muted">{{ _("Nothing here yet.") }}</td></tr>{% endfor %}</table>
+</div>
+{% endblock %}

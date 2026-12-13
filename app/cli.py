@@ -5,6 +5,7 @@
     docker compose exec api python -m app.cli reset-2fa <username>
     docker compose exec api python -m app.cli unlock <username>
     docker compose exec api python -m app.cli reset-settings   # back to the .env values
+    docker compose exec api python -m app.cli unban <ip|network|all>   # then restart the container
 """
 from __future__ import annotations
 
@@ -38,6 +39,40 @@ def _ask_password(username: str) -> str:
         print("The passwords don't match.")
 
 
+def _unban(target: str) -> int:
+    """Closes the active bans of an address or network (or all of them) and removes the blacklist entries
+    that contain it. The running panel keeps its copy in memory until it restarts."""
+    from . import ipguard
+    from .db import utcnow
+    from .models import IpBan, IpListEntry
+    every = target.strip().lower() == "all"
+    net = None if every else ipguard.parse_network(target)
+    if not every and net is None:
+        print("Give an IP address, a network (like 192.168.0.0/16) or all.")
+        return 2
+
+    def hits(text: str) -> bool:
+        other = ipguard.parse_network(text)
+        return every or (other is not None and other.version == net.version and other.overlaps(net))
+    init_engine()
+    db = SessionLocal()
+    now = utcnow()
+    bans = [b for b in db.query(IpBan).filter(IpBan.closed_at.is_(None), IpBan.until > now) if hits(b.network)]
+    for b in bans:
+        b.closed_at = now
+        print(f"Ban lifted: {b.network} (until {b.until:%Y-%m-%d %H:%M} UTC)")
+    entries = [e for e in db.query(IpListEntry).filter_by(kind="deny") if hits(e.network)]
+    for e in entries:
+        db.delete(e)
+        print(f"Removed from the blacklist: {e.network}")
+    db.commit()
+    if not bans and not entries:
+        print("Nothing to do: no active ban or blacklist entry matches.")
+        return 0
+    print("Restart the panel for it to take effect: docker compose restart api")
+    return 0
+
+
 def main(argv: list[str]) -> int:
     if argv == ["reset-settings"]:
         from . import settings_store
@@ -47,6 +82,8 @@ def main(argv: list[str]) -> int:
         db.commit()
         print(f"Removed {n} panel settings: back to the .env values (within {settings_store.RELOAD_SECONDS} seconds).")
         return 0
+    if len(argv) == 2 and argv[0] == "unban":
+        return _unban(argv[1])
     if len(argv) != 2 or argv[0] not in {"create-admin", "reset-password", "reset-2fa", "unlock"}:
         print(__doc__)
         return 2

@@ -27,12 +27,9 @@ import httpx
 
 from .config import Settings, get_settings
 from .i18n import N_
+from . import validate
 
 log = logging.getLogger(__name__)
-
-EMAIL_RE = re.compile(
-    r"^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@"
-    r"(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}$")
 
 GMAIL_SCOPE = "https://www.googleapis.com/auth/gmail.send"
 GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
@@ -49,7 +46,8 @@ def normalize_email(v: str) -> str:
 
 
 def valid_email(v: str) -> bool:
-    return len(v) <= 254 and bool(EMAIL_RE.match(v))
+    """An address as stored (already trimmed and lower-cased); the rule itself is validate.email."""
+    return isinstance(v, str) and validate.email(v) == v
 
 
 def build(to: str, subject: str, body: str, lang: str = "en", s: Settings | None = None) -> EmailMessage:

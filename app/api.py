@@ -4,26 +4,29 @@ from __future__ import annotations
 import functools
 import json
 import logging
+import math
 import re
 from datetime import timedelta
 from typing import Any
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
-from . import accounts, i18n
+from . import accounts, i18n, validate
+from .groups import UNASSIGNED_LABEL, direct_groups_stmt, effective_groups_stmt
 from .i18n import N_
 from . import addressbook as ab
 from .config import get_settings
 from .db import get_db, utcnow
 from .models import (
     AbPeer, AuditAlarm, AuditNonce, AuditConn, AuditFile, ClientToken, Device, Group,
-    PendingClientLogin, User,
+    PendingClientLogin, User, UserGroup,
 )
+from . import events, ipguard
 from .security import (
-    check_totp, ip_blocked, ip_key, maybe_rehash, new_token, record_attempt, register_failure,
+    check_totp, ip_key, maybe_rehash, new_token, record_attempt, register_failure,
     register_success, token_hash, user_locked, verify_password,
 )
 from .visibility import can_see_rd_id, visible_devices_stmt
@@ -38,7 +41,6 @@ MAX_DEVICES = 2000              # anti-spam cap for registrations from unauthent
 MAX_NEW_DEVICES_PER_IP_HOUR = 10
 MAX_AUDIT_PER_DEVICE_HOUR = 300   # files + alarms + connections; anything beyond is discarded
 PENDING_LOGIN_TTL = timedelta(minutes=5)
-ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
 PRIMARY_AUTH = {1: N_("accepted"), 2: N_("temporary password"), 3: N_("permanent password"), 4: N_("switch sides")}
 TWO_FACTOR = {1: "TOTP", 2: N_("trusted device")}
@@ -62,23 +64,40 @@ async def body_json(request: Request) -> Any:
         return {}
     try:
         return json.loads(raw)
-    except ValueError:
+    except (ValueError, RecursionError):   # RecursionError: JSON nested thousands of levels deep
         return None
 
 
 def s_(v: Any, n: int = 255) -> str:
+    """A value as the client sent it, cut to n characters (credentials, codes, ids: compared, never shown)."""
     return ("" if v is None else str(v))[:n]
 
 
+def t_(v: Any, n: int = 255) -> str:
+    """A text to store and show (names, notes, paths): cut to n characters, control characters taken out.
+    Never refused, so a real client keeps working whatever its system reports."""
+    return validate.clean_line(v, n)
+
+
+SQLITE_INT = 2**63   # SQLite integers are 64-bit: a bigger number in a query or a row is an OverflowError
+
+
 def i_(v: Any, default: int = 0) -> int:
-    try:
+    """A whole number from client JSON: an int (or a finite float) within SQLite's range, or a string of
+    ASCII digits with an optional minus; anything else is the default."""
+    if isinstance(v, bool):
         return int(v)
-    except (TypeError, ValueError):
-        return default
+    if isinstance(v, float):
+        v = int(v) if math.isfinite(v) else default
+    if isinstance(v, str):
+        text = v.strip()
+        n = validate.plain_int(text.removeprefix("-"), 0, SQLITE_INT - 1)
+        v = default if n is None else -n if text.startswith("-") else n
+    return v if isinstance(v, int) and -SQLITE_INT < v < SQLITE_INT else default
 
 
 def valid_id(v: Any) -> bool:
-    return isinstance(v, str) and bool(ID_RE.match(v))
+    return validate.rustdesk_id(v) is not None
 
 
 # ---------------------------------------------------------------- token authentication
@@ -101,9 +120,46 @@ def bearer_user(request: Request, db: Session) -> tuple[User, ClientToken] | Non
     return ct.user, ct
 
 
+# Something that could be a real token: ours (secrets.token_urlsafe(32), 43 characters), another API server's,
+# a JWT. Anything shaped like this that matches no ClientToken is "stale", never "malformed", whatever its length.
+_PLAUSIBLE_TOKEN = re.compile(r"[A-Za-z0-9._~+/=-]{16,200}")
+
+
+def report_bad_request(request: Request, db: Session, reason: str, kind: str = "bad_request") -> None:
+    """A malformed request (kind "bad_request") or a well-formed but unknown token ("unknown_token"): a failed
+    attempt for the built-in protection and a security.bad_request notice, the first
+    time in the counting window. The caller commits."""
+    ip = client_ip(request)
+    ipguard.fail(db, ip, kind)
+    if ipguard.first_in_window(ip, "bad_request") and ipguard.notice_allowed():
+        events.emit("security.bad_request", db, ip=ip, path=request.url.path, reason=reason)
+
+
+def _bearer_problem(request: Request, db: Session) -> str | None:
+    """What is wrong with the Bearer token: "malformed" (empty, odd or control characters, too short, over 200
+    characters), "stale" (plausible token characters, 16-200 of them, but no ClientToken: a deleted user, a
+    restored backup, clients moved from another API server) or None (no Bearer token, or one that exists, even
+    if expired or revoked)."""
+    auth = request.headers.get("authorization", "")
+    if not auth.lower().startswith("bearer "):
+        return None
+    tok = auth[7:].strip()
+    if not tok or len(tok) > 200:
+        return "malformed"
+    if db.scalar(select(ClientToken.id).where(ClientToken.token_hash == token_hash(tok))) is not None:
+        return None
+    return "stale" if _PLAUSIBLE_TOKEN.fullmatch(tok) else "malformed"
+
+
 def require_user(request: Request, db: Session = Depends(get_db)) -> tuple[User, ClientToken]:
     res = bearer_user(request, db)
     if not res:
+        problem = _bearer_problem(request, db)
+        if problem:
+            # a stale token is usually a real client that lost its sign-in: it counts toward a ban only
+            # when "unknown token" is switched on in Protection (off by default)
+            report_bad_request(request, db, "token", "bad_request" if problem == "malformed" else "unknown_token")
+            db.commit()
         raise _Unauthorized()
     return res
 
@@ -128,10 +184,10 @@ def login_options():
 async def login(request: Request, db: Session = Depends(get_db)):
     body = await body_json(request)
     if not isinstance(body, dict):
+        report_bad_request(request, db, "body")
+        db.commit()
         return err("Invalid request")
     ip = client_ip(request)
-    if ip_blocked(db, ip):
-        return err("Too many attempts, please try again later", 429)
     if body.get("type") == "email_code":
         return _login_second_step(request, db, body, ip)
 
@@ -145,7 +201,7 @@ async def login(request: Request, db: Session = Depends(get_db)):
         return err("Wrong username or password")
     ok = verify_password(user, password)
     if not ok or not user or not user.active:
-        register_failure(user, "client")
+        register_failure(user, "client", db)
         record_attempt(db, "client", username, ip, False, "bad_credentials")
         db.commit()
         return err("Wrong username or password")
@@ -182,7 +238,7 @@ def _login_second_step(request: Request, db: Session, body: dict, ip: str):
         record_attempt(db, "client", user.username, ip, False, "totp")
         if pending.attempts >= 5:
             db.delete(pending)
-            register_failure(user, "client")
+            register_failure(user, "client", db)
         db.commit()
         return err("Invalid code", user=user)
     user.totp_last_step = step
@@ -191,7 +247,7 @@ def _login_second_step(request: Request, db: Session, body: dict, ip: str):
 
 
 def _issue_token(request: Request, db: Session, user: User, body: dict, ip: str):
-    rd_id = s_(body.get("id"), 64)
+    rd_id = t_(body.get("id"), 64)
     uuid = s_(body.get("uuid"), 128)
     dinfo = body.get("deviceInfo") if isinstance(body.get("deviceInfo"), dict) else {}
     tok = new_token()
@@ -201,12 +257,15 @@ def _issue_token(request: Request, db: Session, user: User, body: dict, ip: str)
         db.query(ClientToken).filter(ClientToken.user_id == user.id, ClientToken.rd_id == rd_id,
                                      ClientToken.revoked.is_(False)).update({"revoked": True})
     db.add(ClientToken(token_hash=token_hash(tok), user_id=user.id, rd_id=rd_id, uuid=uuid,
-                       device_name=s_(dinfo.get("name")), ip=ip, created_at=now, last_used_at=now,
+                       device_name=t_(dinfo.get("name")), ip=ip, created_at=now, last_used_at=now,
                        expires_at=now + timedelta(days=get_settings().client_token_days)))
     if valid_id(rd_id):
         dev = db.scalar(select(Device).where(Device.rd_id == rd_id))
         if dev and dev.uuid and dev.uuid == uuid:
+            first = dev.user_id is None
             dev.user_id = user.id
+            if first:
+                events.emit("device.assigned", db, rd_id=rd_id, hostname=dev.hostname, user=user.username)
     register_success(user, "client")
     record_attempt(db, "client", user.username, ip, True, "login")
     db.commit()
@@ -248,7 +307,8 @@ async def heartbeat(request: Request, db: Session = Depends(get_db)):
         return {"sysinfo": 1}
     if not same:
         return {}
-    conns = [c for c in body.get("conns") or [] if isinstance(c, int)][:100]
+    conns = [c for c in body.get("conns") or [] if isinstance(c, int) and not isinstance(c, bool)
+             and 0 <= c < 2**31][:100] if isinstance(body.get("conns"), list) else []
     dev.last_seen = utcnow()
     dev.last_ip = client_ip(request)
     dev.conns = len(conns)
@@ -281,9 +341,12 @@ async def sysinfo(request: Request, db: Session = Depends(get_db)):
     if not isinstance(body, dict) or not valid_id(body.get("id")):
         return PlainTextResponse("ID_NOT_FOUND")
     rd_id, uuid = body["id"], s_(body.get("uuid"), 128)
+    is_new = False
     dev, same = _device(db, rd_id, uuid)
     if dev and not same:
         log.warning("sysinfo for %s with a different uuid from %s: ignored", rd_id, client_ip(request))
+        events.emit("api.uuid_mismatch", db, rd_id=rd_id, ip=client_ip(request))
+        db.commit()
         return PlainTextResponse("SYSINFO_UPDATED")  # avoids endless retries
     if not dev:
         ip = client_ip(request)
@@ -291,21 +354,26 @@ async def sysinfo(request: Request, db: Session = Depends(get_db)):
             Device.first_ip_key == ip_key(ip), Device.first_seen >= utcnow() - timedelta(hours=1)))
         if not uuid or recent >= MAX_NEW_DEVICES_PER_IP_HOUR or db.query(Device).count() >= MAX_DEVICES:
             log.warning("registration of device %s from %s rejected (limit)", rd_id, ip)
+            events.emit("api.device_rejected", db, rd_id=rd_id, ip=ip)
+            db.commit()
             return PlainTextResponse("SYSINFO_UPDATED")
         dev = Device(rd_id=rd_id, first_ip_key=ip_key(ip))
         db.add(dev)
+        is_new = True
     now = utcnow()
     dev.uuid = dev.uuid or uuid
-    dev.hostname = s_(body.get("hostname"))
-    dev.os_username = s_(body.get("username"))
-    dev.os = s_(body.get("os"))
-    dev.cpu = s_(body.get("cpu"))
-    dev.memory = s_(body.get("memory"), 64)
-    dev.version = s_(body.get("version"), 32)
-    dev.sysinfo_json = json.dumps({k: s_(v, 512) for k, v in list(body.items())[:40]}, ensure_ascii=False)
+    dev.hostname = t_(body.get("hostname"))
+    dev.os_username = t_(body.get("username"))
+    dev.os = t_(body.get("os"))
+    dev.cpu = t_(body.get("cpu"))
+    dev.memory = t_(body.get("memory"), 64)
+    dev.version = t_(body.get("version"), 32)
+    dev.sysinfo_json = json.dumps({t_(k, 64): t_(v, 512) for k, v in list(body.items())[:40]}, ensure_ascii=False)
     dev.sysinfo_at = now
     dev.last_seen = now
     dev.last_ip = client_ip(request)
+    if is_new:
+        events.emit("device.new", db, rd_id=rd_id, hostname=dev.hostname, os=dev.os, ip=dev.last_ip)
     db.commit()
     return PlainTextResponse("SYSINFO_UPDATED")
 
@@ -355,7 +423,7 @@ async def audit_conn(request: Request, db: Session = Depends(get_db)):
                                                 AuditConn.created_at >= utcnow() - timedelta(days=1))
                         .order_by(AuditConn.id.desc()))
         if row:
-            row.note = s_(body.get("note"), 512)
+            row.note = validate.clean_block(body.get("note"), 512)
             db.commit()
         return empty_ok()
     if not _known_device(db, body):
@@ -374,14 +442,16 @@ async def audit_conn(request: Request, db: Session = Depends(get_db)):
     if action == "new" or not row:
         if _over_quota(db, AuditConn, rd_id):
             return empty_ok()
-        row = AuditConn(rd_id=rd_id, conn_id=conn_id, action="new", nonce=nonce, ip=s_(body.get("ip"), 64),
+        row = AuditConn(rd_id=rd_id, conn_id=conn_id, action="new", nonce=nonce, ip=t_(body.get("ip"), 64),
                         raw=json.dumps(body)[:4000])
         db.add(row)
+        if action == "new":
+            events.emit("device.connection", db, rd_id=rd_id, ip=row.ip)
     if session_id and session_id != "0":
         row.session_id = session_id
     if isinstance(body.get("peer"), list):
         peer = body["peer"] + ["", ""]
-        row.peer_id, row.peer_name = s_(peer[0], 64), s_(peer[1])
+        row.peer_id, row.peer_name = t_(peer[0], 64), t_(peer[1])
         row.conn_type = i_(body.get("type"))
         parts = [PRIMARY_AUTH.get(i_(body.get("primary_auth")), "")]
         if body.get("two_factor"):
@@ -403,9 +473,9 @@ async def audit_file(request: Request, db: Session = Depends(get_db)):
         return empty_ok()
     nonce = s_(body.get("nonce"), 64)
     if not _over_quota(db, AuditFile, body["id"]) and not _dup(db, nonce):
-        db.add(AuditFile(rd_id=body["id"], peer_id=s_(body.get("peer_id"), 64), path=s_(body.get("path"), 2000),
+        db.add(AuditFile(rd_id=body["id"], peer_id=t_(body.get("peer_id"), 64), path=t_(body.get("path"), 2000),
                          is_file=bool(body.get("is_file")), direction=i_(body.get("type")),
-                         info=s_(body.get("info"), 4000), nonce=nonce, raw=json.dumps(body)[:8000]))
+                         info=validate.clean_block(body.get("info"), 4000), nonce=nonce, raw=json.dumps(body)[:8000]))
         db.commit()
     return empty_ok()
 
@@ -417,8 +487,9 @@ async def audit_alarm(request: Request, db: Session = Depends(get_db)):
         return empty_ok()
     nonce = s_(body.get("nonce"), 64)
     if not _over_quota(db, AuditAlarm, body["id"]) and not _dup(db, nonce):
-        db.add(AuditAlarm(rd_id=body["id"], alarm_type=i_(body.get("typ")), info=s_(body.get("info"), 4000),
+        db.add(AuditAlarm(rd_id=body["id"], alarm_type=i_(body.get("typ")), info=validate.clean_block(body.get("info"), 4000),
                           nonce=nonce, raw=json.dumps(body)[:8000]))
+        events.emit("device.alarm", db, rd_id=body["id"], alarm_type=i_(body.get("typ")), info=t_(body.get("info"), 500))
         db.commit()
     return empty_ok()
 
@@ -437,10 +508,12 @@ def audit_conn_active(request: Request, id: str = "", session_id: str = "",
 async def audit_note(request: Request, auth=Depends(require_user), db: Session = Depends(get_db)):
     body = await body_json(request)
     if not isinstance(body, dict):
+        report_bad_request(request, db, "body")
+        db.commit()
         return err("Invalid request")
     row = db.get(AuditConn, i_(body.get("guid"), -1))
     if row and can_see_rd_id(db, auth[0], row.rd_id):
-        row.note = s_(body.get("note"), 512)
+        row.note = validate.clean_block(body.get("note"), 512)
         db.commit()
     return empty_ok()
 
@@ -454,23 +527,35 @@ def _paginate(request: Request, items: list) -> dict:
 
 
 def _visible_users(db: Session, me: User) -> list[User]:
+    """Admins: every active user. Others: themselves and the direct members of their effective groups."""
     if me.is_admin:
         return list(db.scalars(select(User).where(User.active.is_(True)).order_by(User.username)))
-    if me.group_id:
-        return list(db.scalars(select(User).where(User.active.is_(True), User.group_id == me.group_id)
-                               .order_by(User.username)))
-    return [me]
+    members = select(UserGroup.user_id).where(UserGroup.group_id.in_(effective_groups_stmt(me.id)))
+    return list(db.scalars(select(User).where(User.active.is_(True), or_(User.id == me.id, User.id.in_(members)))
+                           .order_by(User.username)))
 
 
-def _device_group(dev: Device) -> Group | None:
-    return dev.group or (dev.user.group if dev.user else None)
+def _device_group_name(dev: Device, names: dict[int, str], unassigned: str) -> str:
+    """The device's group; for a personal device the owner's primary group; for an unassigned one the label."""
+    if dev.group:
+        return dev.group.name
+    if dev.user:
+        return names.get(dev.user.primary_group_id or 0, "")
+    return unassigned
 
 
 @router.get("/device-group/accessible")
 def device_groups(request: Request, auth=Depends(require_user), db: Session = Depends(get_db)):
     me = auth[0]
-    groups = list(db.scalars(select(Group).order_by(Group.name))) if me.is_admin else ([me.group] if me.group else [])
-    return _paginate(request, [{"name": g.name} for g in groups])
+    stmt = select(Group).order_by(Group.name)
+    if not me.is_admin:
+        stmt = stmt.where(Group.id.in_(effective_groups_stmt(me.id)))
+    names = [g.name for g in db.scalars(stmt)]
+    sees_unassigned = me.is_admin or bool(db.scalar(
+        select(Group.id).where(Group.id.in_(direct_groups_stmt(me.id)), Group.sees_unassigned.is_(True)).limit(1)))
+    if sees_unassigned:
+        names.append(i18n.gettext(i18n.user_language(me), UNASSIGNED_LABEL))
+    return _paginate(request, [{"name": n} for n in names])
 
 
 @router.get("/users")
@@ -488,13 +573,15 @@ def users(request: Request, auth=Depends(require_user), db: Session = Depends(ge
 @router.get("/peers")
 def peers(request: Request, auth=Depends(require_user), db: Session = Depends(get_db)):
     rows = []
-    for d in db.scalars(visible_devices_stmt(auth[0]).order_by(Device.rd_id)
-                        .options(selectinload(Device.user).selectinload(User.group), selectinload(Device.group))):
-        g = _device_group(d)
+    me = auth[0]
+    names = dict(db.execute(select(Group.id, Group.name)).all())
+    unassigned = i18n.gettext(i18n.user_language(me), UNASSIGNED_LABEL)
+    for d in db.scalars(visible_devices_stmt(me).order_by(Device.rd_id)
+                        .options(selectinload(Device.user), selectinload(Device.group))):
         rows.append({
             "id": d.rd_id, "status": 1, "user": d.user.username if d.user else "",
             "user_name": d.user.username if d.user else "",
-            "device_group_name": g.name if g else "",
+            "device_group_name": _device_group_name(d, names, unassigned),
             "note": " — ".join(x for x in (d.alias, d.note) if x),
             "info": {"username": d.os_username, "os": d.os, "device_name": d.alias or d.hostname},
         })
@@ -632,7 +719,7 @@ async def ab_put(request: Request, auth=Depends(require_user), db: Session = Dep
             raise ValueError
         book = ab.personal_book(db, auth[0])
         ab.import_legacy(db, book, data)
-    except (ValueError, AttributeError, TypeError):
+    except (ValueError, AttributeError, TypeError, RecursionError):
         db.rollback()
         return err("Invalid address book")
     db.commit()

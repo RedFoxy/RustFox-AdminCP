@@ -16,6 +16,7 @@ from . import client_store
 from .config import get_settings
 from .i18n import N_, default_language, translator
 from .settings_store import get_value as _get, put_value as _put
+from .validate import ASCII_DIGITS
 
 
 def server_config() -> dict:
@@ -246,7 +247,7 @@ def current_otp(db, now: float | None = None) -> tuple[str, int]:
 def otp_valid(db, code: str, now: float | None = None) -> bool:
     """True when the code is the current (or previous) one. Doesn't use it up."""
     secret = _get(db, SECRET_KEY)
-    code = "".join(ch for ch in (code or "") if ch.isdigit())
+    code = "".join(ch for ch in (code or "") if ch in ASCII_DIGITS)   # not isdigit(): "²" would pass
     if not secret or len(code) != 6:
         return False
     now = time.time() if now is None else now

@@ -15,8 +15,10 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from .db import utcnow
+from .groups import effective_groups_stmt
 from .i18n import UserError
 from .models import AbBook, AbPeer, AbRule, AbTag, AddressBook, User
+from . import validate
 
 READ, WRITE, FULL = 1, 2, 3
 RULES = {READ: "read only", WRITE: "read and write", FULL: "full control"}
@@ -24,7 +26,6 @@ MAX_PEERS_PER_BOOK = 1000
 MAX_TAGS_PER_BOOK = 200
 MAX_TAGS_PER_PEER = 50
 RESERVED_NAMES = {"my address book", "la mia rubrica"}   # the client's local name for the personal address book
-PEER_ID_RE = re.compile(r"^[A-Za-z0-9._:@\[\]-]{1,128}$")  # ID, IP, host name, [IPv6]:port
 DEFAULT_COLOR = 0xFF0B6BCB
 
 
@@ -37,11 +38,13 @@ class AbError(UserError):
 
 
 def _s(v: Any, n: int) -> str:
-    return ("" if v is None else str(v)).strip()[:n]
+    """A text from a client or a form, trimmed, without control characters, cut to n characters."""
+    return validate.clean_line(v, 10 * n).strip()[:n]
 
 
 def valid_peer_id(v: Any) -> bool:
-    return isinstance(v, str) and bool(PEER_ID_RE.match(v))
+    """An address book contact: a RustDesk ID, an IP address, a host name or [IPv6]:port."""
+    return validate.rustdesk_id(v, address=True) is not None
 
 
 def valid_book_name(name: str) -> bool:
@@ -100,9 +103,7 @@ def user_rule(db: Session, user: User, book: AbBook) -> int:
         return FULL if book.owner_id == user.id else 0
     if user.is_admin:
         return FULL
-    conds = [AbRule.user_id == user.id]
-    if user.group_id:
-        conds.append(AbRule.group_id == user.group_id)
+    conds = [AbRule.user_id == user.id, AbRule.group_id.in_(effective_groups_stmt(user.id))]
     return db.scalar(select(func.max(AbRule.rule)).where(AbRule.book_id == book.id, or_(*conds))) or 0
 
 
@@ -111,9 +112,7 @@ def shared_books_for(db: Session, user: User) -> list[tuple[AbBook, int]]:
     shared = select(AbBook).where(AbBook.personal.is_(False)).order_by(AbBook.name)
     if user.is_admin:
         return [(b, FULL) for b in db.scalars(shared)]
-    conds = [AbRule.user_id == user.id]
-    if user.group_id:
-        conds.append(AbRule.group_id == user.group_id)
+    conds = [AbRule.user_id == user.id, AbRule.group_id.in_(effective_groups_stmt(user.id))]
     best = (select(AbRule.book_id, func.max(AbRule.rule).label("rule")).where(or_(*conds))
             .group_by(AbRule.book_id).subquery())
     return [(b, r) for b, r in db.execute(shared.add_columns(best.c.rule).join(best, best.c.book_id == AbBook.id))
@@ -189,7 +188,12 @@ def apply_peer_fields(db: Session, book: AbBook, p: AbPeer, data: dict, allowed:
             continue
         if key == "hash" and not book.personal or key == "password" and book.personal:
             continue
-        setattr(p, col, _s(data[key], n))
+        if key in ("hash", "password"):   # secrets: kept as typed
+            setattr(p, col, ("" if data[key] is None else str(data[key])).strip()[:n])
+        elif key == "note":   # the only field on several lines
+            setattr(p, col, validate.clean_block(data[key], 10 * n).strip()[:n])
+        else:
+            setattr(p, col, _s(data[key], n))
     if "tags" in data:
         allowed = tag_names(db, book) if allowed is None else allowed
         p.tags = json.dumps(_clean_tags(data["tags"], allowed), ensure_ascii=False)

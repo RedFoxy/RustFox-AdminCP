@@ -89,12 +89,13 @@ def test_admin_creates_user_with_language_and_mail_is_in_that_language(client, d
     assert to == "jean@example.com" and lang == "fr"
     assert subject == i18n.gettext("fr", "Please confirm your email address") != "Please confirm your email address"
     assert "#t=" in body
-    # an invalid language is simply ignored
+    # a language that isn't in the list is refused, and nobody is created
     csrf = get_csrf(client.get("/admin/users/new").text)
-    client.post("/admin/users/new", data={"username": "zed", "password": USER_PW, "email": "zed@example.com",
-                                          "language": "xx", "csrf": csrf})
+    r = client.post("/admin/users/new", data={"username": "zed", "password": USER_PW, "email": "zed@example.com",
+                                              "language": "xx", "csrf": csrf})
+    assert r.status_code == 400
     db.expire_all()
-    assert db.query(User).filter_by(username="zed").one().language == ""
+    assert db.query(User).filter_by(username="zed").count() == 0
 
 
 def test_old_italian_paths_redirect(client):

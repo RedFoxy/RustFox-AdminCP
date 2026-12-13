@@ -46,10 +46,23 @@ class Settings:
     default_language: str = "en"      # en | it | fr | es
 
     # Brute-force limits
-    max_fail_per_user: int = 5        # failed attempts per user in the window...
-    max_fail_per_ip: int = 20         # ...and per IP
-    fail_window_minutes: int = 15
+    max_fail_per_user: int = 5        # failed attempts before a user is locked
     lockout_minutes: int = 15
+    # Built-in protection (ipguard): bans by address, set on the Protection page
+    ip_max_fail: int = 10             # failed attempts in the window before a ban
+    ip_window_minutes: int = 10
+    ip_ban_minutes: int = 60
+    ip_recidive_bans: int = 3         # this many bans in ip_recidive_hours make the last one long (0 = off)
+    ip_recidive_hours: int = 24
+    ip_long_ban_days: int = 7
+    ip_count_admin: str = "1"         # "1" = this reason counts as a failed attempt
+    ip_count_client: str = "1"
+    ip_count_account: str = "1"
+    ip_count_download: str = "1"
+    ip_count_bad_request: str = "1"
+    ip_count_unknown_token: str = "0"
+    security_log: str = "1"           # "1" = write the fail2ban log, "0" = don't
+    security_log_file: str = "/data/logs/security.log"
 
     # A device counts as "online" if it sent a heartbeat in the last N seconds
     online_seconds: int = 90
@@ -69,6 +82,7 @@ class Settings:
     update_key_file: str = "/data/update-signing.key"
     clients_dir: str = "/data/clients"
     client_upload_max_mb: int = 1024
+    update_check: bool = True         # daily look for a newer RustFox AdminCP (UPDATE_CHECK=0 turns it off)
 
     extra_hosts: tuple[str, ...] = field(default_factory=tuple)
 
@@ -127,6 +141,8 @@ def base_settings() -> Settings:
         totp_issuer=e("TOTP_ISSUER", Settings.totp_issuer),
         default_language=(e("DEFAULT_LANGUAGE", "en").strip().lower() or "en"),
         audit_retention_days=_int("AUDIT_RETENTION_DAYS", 365),
+        security_log=("0" if e("SECURITY_LOG", "1").strip().lower() in ("0", "false", "no", "off") else "1"),
+        security_log_file=e("SECURITY_LOG_FILE", "").strip() or Settings.security_log_file,
         mail_transport=(e("MAIL_TRANSPORT", "smtp").strip().lower() or "smtp"),
         smtp_host=e("SMTP_HOST", "").strip(),
         smtp_port=_int("SMTP_PORT", 587),
@@ -138,6 +154,7 @@ def base_settings() -> Settings:
         update_key_file=e("UPDATE_KEY_FILE", Settings.update_key_file),
         clients_dir=e("CLIENTS_DIR", Settings.clients_dir),
         client_upload_max_mb=_int("CLIENT_UPLOAD_MAX_MB", 1024),
+        update_check=_bool("UPDATE_CHECK", True),
         extra_hosts=tuple(h for h in e("EXTRA_HOSTS", "").split(",") if h),
     )
 

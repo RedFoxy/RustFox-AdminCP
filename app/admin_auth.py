@@ -14,7 +14,7 @@ from .config import get_settings
 from .db import get_db
 from .models import AdminSession, User
 from .security import (
-    check_totp, consteq, ip_blocked, maybe_rehash, new_token, new_totp_secret,
+    check_totp, consteq, maybe_rehash, new_token, new_totp_secret,
     record_attempt, register_failure, register_success, token_hash, totp_uri,
     user_locked, verify_password,
 )
@@ -64,11 +64,6 @@ async def login_submit(
     if not pre_ok(request, pre):
         return _login_page(request, "The form expired, please try again.", 400)
 
-    if ip_blocked(db, ip):
-        record_attempt(db, "admin", username, ip, False, "ip_blocked")
-        db.commit()
-        return _login_page(request, "Too many failed attempts from this address. Please try again later.", 429)
-
     if not await turnstile.verify(cf_token, ip):
         record_attempt(db, "admin", username, ip, False, "captcha")
         db.commit()
@@ -83,7 +78,7 @@ async def login_submit(
 
     ok = verify_password(user, password)
     if not ok or not user or not user.active:
-        register_failure(user)
+        register_failure(user, db=db)
         record_attempt(db, "admin", username, ip, False, "bad_credentials" if not ok else "disabled")
         db.commit()
         return _login_page(request, GENERIC_ERR, 400)
@@ -120,7 +115,7 @@ def _partial_session(request: Request, db: Session, stage: str) -> AdminSession:
     sess = load_session(request, db)
     if not sess or sess.stage != stage:
         raise HTTPException(303, headers={"Location": "/admin/login"})
-    if user_locked(sess.user) or ip_blocked(db, client_ip(request)):
+    if user_locked(sess.user):
         db.delete(sess)
         db.commit()
         raise HTTPException(303, headers={"Location": "/admin/login"})
@@ -149,7 +144,7 @@ def _totp_failure(request: Request, db: Session, sess: AdminSession, template: s
     sess.totp_attempts += 1
     user = sess.user
     record_attempt(db, "admin", user.username, client_ip(request), False, "totp")
-    register_failure(user)  # wrong codes count towards the user lockout
+    register_failure(user, db=db)  # wrong codes count towards the user lockout
     if sess.totp_attempts >= MAX_TOTP_ATTEMPTS or user_locked(user):
         db.delete(sess)
         db.commit()

@@ -4,7 +4,7 @@ from conftest import admin_login, get_csrf, make_user
 
 
 def setup_world(db):
-    g = Group(name="Tecnici")
+    g = Group(name="Tecnici", share_member_devices=True)   # members see each other's personal devices
     db.add(g)
     db.commit()
     make_user(db, "boss")
@@ -142,3 +142,62 @@ def test_level_change_and_admin_sees_all(client, db):
     client.post(f"/admin/users/{mario.id}", data={"is_admin": "1", "active": "1", "email": "mario@example.com", "csrf": csrf})
     db.expire_all()
     assert db.get(User, mario.id).is_admin
+
+
+def _vis_world(db, share=True, unassigned=False):
+    from app.models import GroupInclude
+    from app.visibility import can_see_device
+    tecnici = Group(name="tecnici", sees_unassigned=unassigned)
+    a = Group(name="clienteA", share_member_devices=share)
+    db.add_all([tecnici, a])
+    db.commit()
+    db.add(GroupInclude(group_id=a.id, included_group_id=tecnici.id))
+    db.commit()
+    red = make_user(db, "red", admin=False, group_id=tecnici.id)
+    cli = make_user(db, "cliente_u", admin=False, group_id=a.id)
+    devs = dict(
+        dev_a=Device(rd_id="1", hostname="a", group_id=a.id),
+        pc_red=Device(rd_id="2", hostname="r", user_id=red.id),
+        pc_cli=Device(rd_id="3", hostname="c", user_id=cli.id),
+        orphan=Device(rd_id="4", hostname="o"),
+    )
+    db.add_all(devs.values())
+    db.commit()
+    return red, cli, devs, tecnici, a
+
+
+def test_included_technicians_see_client_devices_but_not_vice_versa(db):
+    from app.visibility import can_see_device, visible_devices_stmt
+    red, cli, d, _, _ = _vis_world(db)
+    assert can_see_device(red, d["dev_a"]) and can_see_device(red, d["pc_cli"])
+    assert not can_see_device(cli, d["pc_red"])
+    assert {x.rd_id for x in db.scalars(visible_devices_stmt(red))} == {"1", "2", "3"}
+    assert {x.rd_id for x in db.scalars(visible_devices_stmt(cli))} == {"1", "3"}
+
+
+def test_member_devices_hidden_when_sharing_off(db):
+    from app.models import UserGroup
+    from app.visibility import can_see_device
+    red, cli, d, _, a = _vis_world(db, share=False)
+    db.add(UserGroup(user_id=red.id, group_id=a.id))   # red joins clienteA directly
+    db.commit()
+    assert not can_see_device(cli, d["pc_red"]) and can_see_device(cli, d["dev_a"])
+    assert not can_see_device(red, d["pc_cli"])
+
+
+def test_unassigned_visible_only_with_option(db):
+    from app.visibility import can_see_device, visible_ids_stmt
+    red, cli, d, _, _ = _vis_world(db)
+    assert not can_see_device(red, d["orphan"]) and not can_see_device(cli, d["orphan"])
+    nobody = make_user(db, "nobody", admin=False)
+    assert not can_see_device(nobody, d["orphan"])
+    boss = make_user(db, "boss")
+    assert can_see_device(boss, d["orphan"])
+
+
+def test_unassigned_visible_to_group_with_option(db):
+    from app.visibility import can_see_device, visible_ids_stmt
+    red, cli, d, _, _ = _vis_world(db, unassigned=True)
+    assert can_see_device(red, d["orphan"]) and "4" in set(db.scalars(visible_ids_stmt(red)))
+    # the option counts on direct groups only: clienteA does not have it
+    assert not can_see_device(cli, d["orphan"])

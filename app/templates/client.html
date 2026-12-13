@@ -109,7 +109,7 @@
       <label for="up-file">{{ _("File") }}</label><input id="up-file" type="file" required>
       <label for="up-kind">{{ _("Type") }}</label>
       <select id="up-kind"><option value="official">{{ _("Official client") }}</option><option value="custom">{{ _("Rebuilt client") }}</option></select>
-      <label for="up-version">{{ _("Version") }}</label><input id="up-version" type="text" placeholder="1.5.5+001" autocomplete="off" required>
+      <label for="up-version">{{ _("Version") }}</label><input id="up-version" type="text" placeholder="1.5.5+001" autocomplete="off" required maxlength="21" pattern="[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}(\+[0-9]{3})?">
       <p class="muted small" id="up-version-help">{{ _("Rebuilt clients need a build number (1.5.5+001), and it has to be exactly the one you typed in rdgen as app_version. Official ones look like 1.5.5.") }}</p>
     </div>
     <div>
@@ -167,16 +167,16 @@
   <p class="muted">{{ _("By default the panel sends the files itself. Behind nginx or Apache, the web server can send them instead, which is lighter on the panel for big files. Turn it on only after a successful test.") }}</p>
   <p>{{ _("Currently in use:") }} <b>{% if delivery_mode == "nginx" %}nginx (X-Accel-Redirect){% elif delivery_mode == "apache" %}Apache (X-Sendfile){% else %}{{ _("the panel") }}{% endif %}</b></p>
   <label for="dl-mode">{{ _("Delivery") }}</label>
-  <select id="dl-mode" name="mode">
+  <select id="dl-mode" name="mode" required>
     <option value="panel"{% if delivery_mode == "panel" %} selected{% endif %}>{{ _("The panel (default)") }}</option>
     <option value="nginx"{% if delivery_mode == "nginx" %} selected{% endif %}>nginx (X-Accel-Redirect)</option>
     <option value="apache"{% if delivery_mode == "apache" %} selected{% endif %}>Apache (X-Sendfile)</option>
   </select>
   <label for="dl-nginx">{{ _("nginx internal location") }}</label>
-  <input id="dl-nginx" name="nginx_prefix" value="{{ nginx_prefix }}" autocomplete="off">
+  <input id="dl-nginx" name="nginx_prefix" value="{{ nginx_prefix }}" maxlength="255" autocomplete="off">
   <p class="muted small">{{ _("It must start and end with a slash and point to the clients folder in an internal location.") }}</p>
   <label for="dl-apache">{{ _("Apache: path of the clients folder on the host") }}</label>
-  <input id="dl-apache" name="apache_dir" value="{{ apache_dir }}" placeholder="/opt/rustfox-admincp/data/clients" autocomplete="off">
+  <input id="dl-apache" name="apache_dir" value="{{ apache_dir }}" maxlength="255" placeholder="/opt/rustfox-admincp/data/clients" autocomplete="off">
   <div class="row">
     <button class="primary">{{ _("Use this delivery") }}</button>
     <button class="small" formaction="/admin/client/delivery/test" title="{{ _("Creates a random test file and requests it through the public address") }}">{{ _("Test") }}</button>

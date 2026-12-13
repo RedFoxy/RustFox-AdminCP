@@ -15,7 +15,7 @@ import httpx
 from fastapi import Request
 from fastapi.responses import FileResponse, Response
 
-from . import events
+from . import events, validate
 from .config import get_settings
 from .db import SessionLocal
 from .i18n import Text, UserError
@@ -74,7 +74,7 @@ def validate_value(mode: str, value: str) -> str:
 
 def tested_recently(db, mode: str, value: str) -> bool:
     parts = get_value(db, TEST_OK_KEY).rsplit("|", 2)
-    if len(parts) != 3 or not parts[2].isdigit():
+    if len(parts) != 3 or not validate.digits(parts[2]):
         return False
     return parts[0] == mode and parts[1] == value and 0 <= time.time() - int(parts[2]) < TEST_VALID_SECONDS
 
@@ -157,6 +157,7 @@ def run_proxy_test(db, mode: str, prefix_or_dir: str) -> tuple[bool, Text]:
     probe = folder / name
     data = os.urandom(4096)
     ok, msg = False, Text("The test failed.")
+    fail = {"reason": "test_failed"}
     try:
         probe.write_bytes(data)
         probe.chmod(0o644)
@@ -168,15 +169,18 @@ def run_proxy_test(db, mode: str, prefix_or_dir: str) -> tuple[bool, Text]:
                 r = http.get(url)
         except httpx.HTTPError as e:
             msg = Text("The panel couldn't reach itself at {url}: {error}", url=get_settings().public_url, error=str(e))
+            fail = {"reason": "test_unreachable", "detail": e.__class__.__name__}
         else:
             if r.status_code == 200 and r.content == data:
                 ok, msg = True, Text("The test passed: the proxy delivered the file correctly.")
             elif r.status_code != 200:
                 msg = Text("The test file request failed with status {status}. Check the proxy configuration.",
                            status=r.status_code)
+                fail = {"reason": "test_status", "detail": str(r.status_code)}
             else:
                 msg = Text("The proxy didn't deliver the test file (the content came back empty or different). "
                            "Check the location or directory and the proxy configuration.")
+                fail = {"reason": "test_content"}
     finally:
         put_value(db, PROBE_KEY, None)
         probe.unlink(missing_ok=True)
@@ -188,6 +192,6 @@ def run_proxy_test(db, mode: str, prefix_or_dir: str) -> tuple[bool, Text]:
             put_value(db, TEST_OK_KEY, f"{mode}|{value}|{int(time.time())}")
         else:
             put_value(db, TEST_OK_KEY, None)
-            events.emit("delivery_test_failed", mode=mode, reason=str(msg))
+            events.emit("delivery.test_failed", db, mode=mode, **fail)
         db.commit()
     return ok, msg

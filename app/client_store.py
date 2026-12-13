@@ -22,13 +22,14 @@ from .db import utcnow
 from .i18n import UserError
 from .models import ClientFile, ClientRelease
 from .settings_store import get_value, put_value
+from . import validate
+from .validate import digits
 
 TOKEN_KEY = "clients.update_token"
 METADATA_NAME = "rustdesk-update.json"
 SIG_NAME = METADATA_NAME + ".sig"
 KINDS = ("official", "custom")
-VERSION_RE = {"custom": re.compile(r"^\d+\.\d+\.\d+\+\d{3}$"), "official": re.compile(r"^\d+\.\d+\.\d+$")}
-FOUND_VERSION_RE = re.compile(r"(\d+\.\d+\.\d+(?:\+\d{3})?)")
+FOUND_VERSION_RE = re.compile(r"([0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}(?:\+[0-9]{3})?)")
 NAME_CHARS_RE = re.compile(r"[^A-Za-z0-9._+-]")
 MODE_KEY = "clients.mode"
 MODES = ("official", "hosted", "custom")
@@ -110,9 +111,9 @@ def dmg_ok(path: Path) -> bool:
 
 def validate_version(kind: str, version: str) -> str:
     version = (version or "").strip()
-    if kind not in VERSION_RE:
+    if kind not in KINDS:
         raise StoreError("Unknown kind of release.")
-    if not VERSION_RE[kind].match(version):
+    if not validate.version(version, build=kind == "custom"):
         if kind == "custom":
             raise StoreError("The version of a custom client needs a build number, like 1.5.5+001.")
         raise StoreError("The version must look like 1.5.5.")
@@ -187,7 +188,7 @@ def next_custom_version(db, base: str) -> str:
     """The next free build number for a base version, e.g. 1.5.5+003."""
     versions = db.scalars(select(ClientRelease.version).where(
         ClientRelease.kind == "custom", ClientRelease.version.like(base + "+%")))
-    nums = [int(v.rsplit("+", 1)[1]) for v in versions if v.rsplit("+", 1)[1].isdigit()]
+    nums = [int(v.rsplit("+", 1)[1]) for v in versions if digits(v.rsplit("+", 1)[1])]
     return f"{base}+{max(nums, default=0) + 1:03d}"
 
 
@@ -248,7 +249,8 @@ def rotate_update_token(db) -> None:
     rel = published(db, "custom")
     if rel:
         write_metadata(db, rel, update_base_url(db))
-    events.emit("clients.update_token_rotated")
+    events.emit("clients.update_key_rotated", db)
+    db.commit()
 
 
 # ---- metadata --------------------------------------------------------------------------------
@@ -320,7 +322,6 @@ def add_file(db, kind, version, platform, arch, fmt, file_name, tmp_path: Path, 
         dest.unlink(missing_ok=True)
         _remove_empty_dirs(dest.parent)
         raise
-    events.emit("clients.file_added", kind=kind, release_id=rel.release_id, file=name)
     return f
 
 
@@ -343,10 +344,11 @@ def delete_file(db, file_id: int) -> None:
     path.unlink(missing_ok=True)
     _remove_cached_zip(zpath)
     _remove_empty_dirs(path.parent)
-    events.emit("clients.file_deleted", kind=rel.kind, release_id=rel.release_id, file=name)
+    events.emit("clients.deleted", db, kind=rel.kind, release_id=rel.release_id, file=name)
+    db.commit()
 
 
-def delete_release(db, release_pk: int) -> None:
+def delete_release(db, release_pk: int, notify: bool = True) -> None:
     rel = db.get(ClientRelease, release_pk)
     if rel is None:
         raise StoreError("That release doesn't exist.")
@@ -363,7 +365,9 @@ def delete_release(db, release_pk: int) -> None:
     db.commit()
     shutil.rmtree(d, ignore_errors=True)
     _remove_empty_dirs(d)
-    events.emit("clients.release_deleted", kind=kind, release_id=rid)
+    if notify:
+        events.emit("clients.deleted", db, kind=kind, release_id=rid)
+        db.commit()
 
 
 def publish(db, release_pk: int) -> None:
@@ -384,4 +388,5 @@ def publish(db, release_pk: int) -> None:
     db.flush()
     _refresh_metadata(db, rel)
     db.commit()
-    events.emit("clients.release_published", kind=rel.kind, release_id=rel.release_id)
+    events.emit("clients.published", db, kind=rel.kind, release_id=rel.release_id)
+    db.commit()

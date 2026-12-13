@@ -1,18 +1,23 @@
 {% extends "base.html" %}
 {% block content %}
 <h1>{{ _("Groups") }}</h1>
-<p class="muted">{{ _("Users in the same group can see each other's devices in the client, under the \"Group\" tab. Administrators see everything.") }}</p>
-<table><tr><th>{{ _("Name") }}</th><th>{{ _("Note") }}</th><th>{{ _("Users") }}</th><th></th></tr>
-{% for g, n in rows %}
+<p class="muted">{{ _("Users in the same group can see the devices assigned to it in the client, under the \"Group\" tab. Open a group to choose its members, the groups it includes and what its members can see. Administrators see everything.") }}</p>
+<table><tr><th>{{ _("Name") }}</th><th>{{ _("Note") }}</th><th>{{ _("Members") }}</th><th>{{ _("Includes") }}</th><th>{{ _("Included in") }}</th><th>{{ _("Options") }}</th><th></th><th></th></tr>
+{% for g in rows %}{% set i = info[g.id] %}
 <tr><td colspan="2">
   <form method="post" action="/admin/groups/{{ g.id }}" class="row">
     {{ csrf_field() }}
-    <input name="name" value="{{ g.name }}" maxlength="64" required> <input name="note" value="{{ g.note }}" maxlength="255">
+    <input name="name" value="{{ g.name|oneline }}" maxlength="64" required> <input name="note" value="{{ g.note|oneline }}" maxlength="255">
     <button class="small">{{ _("Save") }}</button>
   </form></td>
-  <td>{{ n }}</td>
+  <td>{{ i.members }}</td>
+  <td>{{ i.includes|join(", ") or "—" }}</td>
+  <td>{{ i.included_in|join(", ") or "—" }}</td>
+  <td>{% if g.share_member_devices %}<span class="pill on">{{ _("members' devices") }}</span> {% endif %}{% if g.sees_unassigned %}<span class="pill on">{{ _("unassigned") }}</span>{% endif %}{% if not g.share_member_devices and not g.sees_unassigned %}—{% endif %}</td>
+  <td><a class="button" href="/admin/groups/{{ g.id }}">{{ _("Open") }}</a></td>
   <td><form method="post" action="/admin/groups/{{ g.id }}/delete">{{ csrf_field() }}<button class="small danger">{{ _("Delete") }}</button></form></td></tr>
 {% endfor %}
+<tr class="unassigned"><td colspan="2">{{ _("Not assigned") }}</td><td colspan="6" class="muted">{{ _("Built in: new devices and users start here. It can't be edited or deleted.") }}</td></tr>
 </table>
 <form method="post" action="/admin/groups/new" class="card row">
   {{ csrf_field() }}

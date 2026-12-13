@@ -1,5 +1,6 @@
 import json
 
+from app import addressbook as ab
 from app.models import AbBook, AbPeer, AbRule, AddressBook, Group, User
 from conftest import DEV, USER_PW, admin_login, get_csrf, make_user
 from test_api import auth, login
@@ -192,3 +193,19 @@ def test_add_registered_devices(client, db):
     client.post(f"/admin/ab/{bid}/peers/add-devices", data={"device": [str(did)], "csrf": csrf})
     p = db.query(AbPeer).one()
     assert (p.rd_id, p.hostname, p.username, p.platform, p.alias) == (DEV["id"], "PC-1", "bob", "Windows", "PC-1")
+
+
+def test_shared_book_reaches_included_groups(db):
+    from app.models import GroupInclude
+    tecnici, a = Group(name="tecnici"), Group(name="clienteA")
+    db.add_all([tecnici, a])
+    db.commit()
+    db.add(GroupInclude(group_id=a.id, included_group_id=tecnici.id))
+    db.commit()
+    red = make_user(db, "red", admin=False, group_id=tecnici.id)
+    book = shared(db, "Clienti A")
+    rule(db, book, 1, group=a)
+    assert ab.user_rule(db, red, book) == 1
+    assert [(b.name, r) for b, r in ab.shared_books_for(db, red)] == [("Clienti A", 1)]
+    other = make_user(db, "other", admin=False)
+    assert ab.user_rule(db, other, book) == 0
