@@ -259,3 +259,14 @@ def test_smtp_settings_secret_never_shown(client, db):
     assert config.get_settings().smtp_password == "segretissima"
     r = client.post("/admin/settings", data={**form, "smtp_from": "x\r\nBcc: a@b.it", "csrf": csrf})
     assert r.status_code == 400
+
+
+def test_failed_captchas_dont_use_up_the_reset_limit(client, db, outbox):
+    """A Turnstile outage must not leave an address unable to ask for a reset once it is back."""
+    from app.account_public import MAX_RESET_REQUESTS_PER_IP_HOUR
+    make_user(db, "mario", admin=False, totp=False)
+    with anon() as c:
+        for _ in range(MAX_RESET_REQUESTS_PER_IP_HOUR + 2):
+            assert forgot(c, "mario@example.com", captcha="bad").status_code == 400
+        forgot(c, "mario@example.com")
+    assert [m[0] for m in outbox] == ["mario@example.com"]

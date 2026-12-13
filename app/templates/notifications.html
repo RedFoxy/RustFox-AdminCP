@@ -60,7 +60,8 @@
   <h2>{{ _("Announcement") }}</h2>
   <p class="muted small">{{ _("Goes out right away, ignoring the summaries and the profile preferences. Plain text only. Email goes to the active direct members of the chosen groups, once per person. Telegram goes to the groups' chats, or to the general chat for everyone and for groups without a chat.") }}</p>
   <label>{{ _("Subject") }} <input name="subject" maxlength="200" required value="{{ form.subject if form else '' }}"></label>
-  <label>{{ _("Message") }} <textarea name="body" rows="5" maxlength="3000" required>{{ form.body if form else "" }}</textarea></label>
+  <label>{{ _("Message") }} <textarea name="body" rows="5" maxlength="3000" required>
+{{ form.body if form else "" }}</textarea></label>
   <label>{{ _("Channel") }} <select name="channel" required>
     {% for k, v in (("both", _("Email and Telegram")), ("email", _("Email")), ("telegram", _("Telegram"))) %}<option value="{{ k }}" {% if form and form.channel == k %}selected{% endif %}>{{ v }}</option>{% endfor %}</select></label>
   <fieldset class="groups"><legend>{{ _("Recipients") }}</legend>

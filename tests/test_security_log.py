@@ -48,6 +48,15 @@ def test_ipv6_ban_writes_the_client_address_not_the_network(db):
     assert " ip=2001:db8:1:2:3:4:5:6 " in line and "/64" not in line
 
 
+def test_a_ban_rolled_back_writes_no_line_and_is_forgotten(db):
+    """The line goes out only once the ban is saved: a rolled-back ban must not reach fail2ban."""
+    for _ in range(config.get_settings().ip_max_fail):
+        ipguard.fail(db, "203.0.113.8", "admin")
+    assert lines() == [] and ipguard.check("203.0.113.8") is not None
+    db.rollback()
+    assert lines() == [] and ipguard.check("203.0.113.8") is None
+
+
 def test_repeated_bans_become_a_long_line(db):
     s = config.get_settings()
     for _ in range(s.ip_recidive_bans):

@@ -3,6 +3,10 @@
 Versions use the `YYYY.M.N` format: year, month and the release number within that month
 (e.g. `2026.12.1`, `2026.12.2`, then `2027.1.1`). To make a new release: `scripts/bump-version.sh "description"`.
 
+## 2026.12.16 (2026-12-13)
+
+- Loose ends from 2026.12.15. The fail2ban line is written only once the ban is saved, and a ban that is rolled back is forgotten in memory too. Failed captchas no longer use up the hourly limit for password reset requests. An unrecognised version tag from GitHub, and downloads from GitHub that keep failing, are notified once instead of silently or again on every try. A contact whose operating system a client saved with more than 64 characters can be saved from the panel again.
+
 ## 2026.12.15 (2026-12-13)
 
 - Users in several groups, included groups and the Not assigned group; Telegram and email notifications with per-group rules; unlock users and addresses; security log and fail2ban jails; daily check for a newer AdminCP.

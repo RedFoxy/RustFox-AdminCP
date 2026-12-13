@@ -317,3 +317,29 @@ def test_unreachable_and_invalid_data_are_different_reasons(db, monkeypatch):
     with pytest.raises(cs.StoreError):
         om.check_latest(db, wrong)
     assert failed() == ["github_unreachable", "github_invalid_data", "github_invalid_data"]
+
+
+def test_an_odd_tag_is_notified_once(db, monkeypatch):
+    failed = _failures(monkeypatch)
+    odd = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(200, json={"tag_name": "nightly"})))
+    om.reset_net_state()
+    for _ in range(3):
+        with pytest.raises(cs.StoreError, match="doesn't recognise"):
+            om.check_latest(db, odd)
+    assert failed() == ["github_invalid_data"]
+
+
+def test_downloads_failing_are_not_re_armed_by_a_working_api(db, monkeypatch):
+    """The release list answers but the metadata download keeps failing: one notice, not one per try."""
+    failed = _failures(monkeypatch)
+
+    def handler(request):
+        if "api.github.com" in str(request.url):
+            return httpx.Response(200, json={"tag_name": "1.4.2"})
+        raise httpx.ConnectError("download host down")
+    half = httpx.Client(transport=httpx.MockTransport(handler))
+    om.reset_net_state()
+    for _ in range(3):
+        with pytest.raises(cs.StoreError):
+            om.fetch_latest(db, "admin", half)
+    assert failed() == ["github_unreachable"]

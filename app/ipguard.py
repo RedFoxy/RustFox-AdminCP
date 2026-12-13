@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import NamedTuple
 
-from sqlalchemy import func, select
+from sqlalchemy import event, func, select
 from sqlalchemy.orm import Session
 
 from . import events, i18n, security_log, validate
@@ -191,6 +191,28 @@ def fail(db: Session, ip: str, reason: str) -> None:
     _create_ban(db, ip, key, c, now)
 
 
+def _after_commit(db: Session, key: str, ban_id: int, write_line) -> None:
+    """The fail2ban line goes out only once the ban is saved (the real address, so fail2ban bans it too).
+    If the caller's transaction is rolled back instead, the ban is forgotten in memory as well."""
+    state = {"done": False}
+
+    def committed(session):
+        # a savepoint released (events.emit uses one) fires after_commit too: only the real commit counts
+        if not state["done"] and not session.in_nested_transaction():
+            state["done"] = True
+            write_line()
+
+    def rolled_back(_session, transaction):
+        if not state["done"] and transaction.parent is None:
+            state["done"] = True
+            with _lock:
+                if key in _bans and _bans[key].id == ban_id:
+                    del _bans[key]
+
+    event.listen(db, "after_commit", committed)
+    event.listen(db, "after_soft_rollback", rolled_back)
+
+
 def _create_ban(db: Session, ip: str, key: str, c: _Counter, now: datetime) -> None:
     s = get_settings()
     earlier = db.scalar(select(func.count()).select_from(IpBan).where(
@@ -208,7 +230,7 @@ def _create_ban(db: Session, ip: str, key: str, c: _Counter, now: datetime) -> N
         if len(_bans) > SWEEP_AT:
             _sweep_locked(now)
     minutes = int(length.total_seconds() // 60)
-    security_log.ban(ip, ban.level, minutes, list(c.reasons))   # the real address, so fail2ban bans it too
+    _after_commit(db, key, ban.id, lambda: security_log.ban(ip, ban.level, minutes, list(c.reasons)))
     events.emit("security.ip_blocked", db, ip=ip, minutes=minutes, long=long,
                 attempts=c.n, reasons=list(c.reasons))
 

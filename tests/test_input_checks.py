@@ -198,7 +198,7 @@ def test_peer_with_a_platform_from_the_client_can_still_be_saved(client, db):
     db.add(p)
     db.commit()
     page = client.get(f"/admin/ab/{b.id}/peers/{p.id}").text
-    assert 'value="pcuno"' in page and 'value="bob"' in page and ">riga 1\nriga 2</textarea>" in page
+    assert 'value="pcuno"' in page and 'value="bob"' in page and ">\nriga 1\nriga 2</textarea>" in page
     assert 'value="iOS" selected' in page and 'name="rdp_port" value=""' in page
     # what the browser sends back for that page, with only the alias changed
     r = client.post(f"/admin/ab/{b.id}/peers/{p.id}", data={
@@ -209,6 +209,24 @@ def test_peer_with_a_platform_from_the_client_can_still_be_saved(client, db):
     p = db.get(AbPeer, p.id)
     assert p.alias == "Nuovo" and p.platform == "iOS" and p.note == "riga 1\nriga 2"
     bad(client.post(f"/admin/ab/{b.id}/peers/{p.id}", data={"csrf": csrf, "platform": "BeOS"}))
+
+
+def test_peer_with_a_long_platform_and_a_leading_new_line_can_still_be_saved(client, db):
+    """A client may store a platform longer than the form allows and a note that starts with a new line:
+    saving the page unchanged must keep working."""
+    csrf = admin(client, db)
+    b = _book(db)
+    p = AbPeer(book_id=b.id, rd_id="222222222", platform="P" * 80, note="\nprima riga")
+    db.add(p)
+    db.commit()
+    page = client.get(f"/admin/ab/{b.id}/peers/{p.id}").text
+    assert f'value="{"P" * 64}" selected' in page
+    assert ">\n\nprima riga</textarea>" in page   # the browser drops the first new line, the note keeps its own
+    r = client.post(f"/admin/ab/{b.id}/peers/{p.id}", data={
+        "csrf": csrf, "alias": "", "platform": "P" * 64, "note": "\r\nprima riga"}, follow_redirects=False)
+    assert r.status_code == 303
+    db.expire_all()
+    assert db.get(AbPeer, p.id).note == "prima riga"   # the server trims the note, as for every other value
 
 
 def test_broadcast_body_keeps_its_lines(client, db, mail_on):

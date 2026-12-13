@@ -77,7 +77,8 @@ async def forgot_submit(request: Request, bg: BackgroundTasks, email: str = Form
     # The response is always the same (and the email is sent in the background): nobody can find out which addresses exist.
     since = utcnow() - timedelta(hours=1)
     recent = db.scalar(select(func.count()).select_from(LoginAttempt).where(
-        LoginAttempt.source == "reset", LoginAttempt.ip_key == ip_key(ip), LoginAttempt.created_at >= since)) or 0
+        LoginAttempt.source == "reset", LoginAttempt.reason == "request",   # failed captchas don't use up the limit
+        LoginAttempt.ip_key == ip_key(ip), LoginAttempt.created_at >= since)) or 0
     record_attempt(db, "reset", "", ip, True, "request")
     if recent < MAX_RESET_REQUESTS_PER_IP_HOUR:
         user = accounts.find_for_reset(db, email)

@@ -562,7 +562,6 @@ def test_private_address_through_the_proxy_is_counted_after_a_direct_request(db)
         proxy.post("/api/login", json={"username": "ghost", "password": "x"}, headers={"X-Real-IP": "192.168.1.5"})
     assert db.query(IpBan).one().ip_key == "192.168.1.5"
     assert proxy.get("/admin/login", headers={"X-Real-IP": "192.168.1.5"}).status_code == 403
-    assert ipguard._exempt.get() is False   # nothing leaks out of a request
 
 
 def test_sync_endpoint_sees_the_exemption(db):

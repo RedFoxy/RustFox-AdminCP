@@ -46,27 +46,31 @@ def _client() -> httpx.Client:
                         headers={"User-Agent": "RustFox-AdminCP", "Accept": "application/vnd.github+json"})
 
 
-_net_state = {"failing": False}   # GitHub failing since the last request that worked: notified once
+# GitHub failing since the last request that worked, per hop: notified once per streak. The API (release
+# list) and the downloads (metadata, files) are separate hosts, so a working API must not re-arm the notice
+# for downloads that keep failing.
+_net_state = {"api": False, "download": False}
 
 
 def reset_net_state() -> None:
-    """Forgets a failing streak (tests)."""
-    _net_state["failing"] = False
+    """Forgets the failing streaks (tests)."""
+    for hop in _net_state:
+        _net_state[hop] = False
 
 
-def _net_ok() -> None:
-    _net_state["failing"] = False
+def _net_ok(hop: str = "api") -> None:
+    _net_state[hop] = False
 
 
 class _BadData(Exception):
     """GitHub answered, but not with the data the panel expects."""
 
 
-def _net_error(exc: Exception) -> cs.StoreError:
-    log.warning("GitHub request failed: %s", exc)
-    if not _net_state["failing"]:
-        # one notice per failing streak: the hourly check must not repeat it until GitHub answers again
-        _net_state["failing"] = True
+def _notice_failure(exc: Exception, hop: str) -> None:
+    """Sends clients.official_failed once per failing streak of that hop."""
+    if not _net_state[hop]:
+        # one notice per failing streak: a later check must not repeat it until GitHub answers again
+        _net_state[hop] = True
         # stable codes: the notification text is translated when it is written (notify_format.REASON_LABELS)
         extra = {"detail": exc.__class__.__name__}
         reason = "github_unreachable"
@@ -75,6 +79,11 @@ def _net_error(exc: Exception) -> cs.StoreError:
         elif isinstance(exc, _BadData):
             reason, extra = "github_invalid_data", {}
         events.emit("clients.official_failed", reason=reason, **extra)
+
+
+def _net_error(exc: Exception, hop: str = "api") -> cs.StoreError:
+    log.warning("GitHub request failed: %s", exc)
+    _notice_failure(exc, hop)
     return cs.StoreError("GitHub can't be reached right now. Check the server's internet access and try again.")
 
 
@@ -92,10 +101,12 @@ def _latest_tag(http: httpx.Client) -> str:
         raise _net_error(_BadData(str(e)))
     except _BadData as e:
         raise _net_error(e)
-    _net_ok()   # GitHub answered with usable data: a later failure (download, signature) starts a new streak
     tag = body.get("tag_name")
     if not isinstance(tag, str) or not validate.version(tag):
+        log.warning("GitHub returned a tag the panel doesn't recognise: %r", str(tag)[:64])
+        _notice_failure(_BadData("tag_name"), "api")
         raise cs.StoreError("GitHub returned a version number the panel doesn't recognise.")
+    _net_ok()   # GitHub answered with usable data
     return tag
 
 
@@ -109,9 +120,10 @@ def _get_small(http: httpx.Client, url: str) -> bytes:
                 data += chunk
                 if len(data) > MAX_METADATA:
                     raise cs.StoreError("The release information from GitHub is too big to be right.")
-            return data
     except httpx.HTTPError as e:
-        raise _net_error(e)
+        raise _net_error(e, "download")
+    _net_ok("download")
+    return data
 
 
 def _download(http: httpx.Client, url: str, tmp: Path, size: int, sha256: str) -> None:
@@ -127,7 +139,7 @@ def _download(http: httpx.Client, url: str, tmp: Path, size: int, sha256: str) -
                 digest.update(chunk)
                 out.write(chunk)
     except httpx.HTTPError as e:
-        raise _net_error(e)
+        raise _net_error(e, "download")
     if got != size or digest.hexdigest() != sha256:
         raise _Mismatch("size or hash differs")
 

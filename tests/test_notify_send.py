@@ -101,6 +101,14 @@ def test_failed_logins_count_by_ip_and_list_users_separately():
     assert "Users" not in notify_format.summarize([row("security.bad_request", "5.5.5.5")], "en")[0]
 
 
+@pytest.mark.parametrize("lang", ["it", "es", "fr"])
+def test_every_failure_reason_is_translated(lang):
+    """No reason label stays in English in a translated notification."""
+    for code, english in notify_format.REASON_LABELS.items():
+        text = "\n".join(notify_format.summarize([row("clients.official_failed", reason=code)], lang, html=False))
+        assert english not in text, (lang, code)
+
+
 def test_failure_reasons_are_translated_in_the_message_language(db):
     rows = [row("clients.official_failed", reason="github_unreachable", detail="ConnectError"),
             row("clients.official_failed", reason="github_invalid_data"),

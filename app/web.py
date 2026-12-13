@@ -45,7 +45,7 @@ def _fmt_dt(dt) -> str:
 templates.env.filters["dt"] = _fmt_dt
 # stored values put back into a form: without control characters (old rows, client data), so saving the form
 # unchanged passes the same checks as a new value
-templates.env.filters["oneline"] = lambda s: validate.clean_line(s, 10_000)
+templates.env.filters["oneline"] = lambda s, max_len=10_000: validate.clean_line(s, max_len)
 templates.env.filters["multiline"] = lambda s: validate.clean_block(s, 10_000)
 templates.env.filters["port"] = validate.port_or_blank
 templates.env.globals["conn_types"] = {0: "Remote desktop", 1: "File transfer", 2: "Port forward/RDP", 3: "Camera", 4: "Terminal"}
